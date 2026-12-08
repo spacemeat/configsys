@@ -5129,6 +5129,67 @@
     "name": "jrnl-dotfiles"
    }
   },
+  "jujutsu": {
+   "apk\\jujutsu": {
+    "driver": "apk",
+    "fields": {
+     "name": "jujutsu"
+    },
+    "name": "jujutsu"
+   },
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   }
+  },
   "julia-glue": {
    "glue\\julia-glue": {
     "driver": "glue",
@@ -21492,6 +21553,114 @@
      }
     },
     "name": "jrnl-dotfiles"
+   }
+  },
+  "jujutsu": {
+   "brew\\jujutsu": {
+    "driver": "brew",
+    "fields": {
+     "name": "jj"
+    },
+    "name": "jj"
+   },
+   "dnf\\curl": {
+    "driver": "dnf",
+    "fields": {
+     "name": "curl"
+    },
+    "name": "curl"
+   },
+   "dnf\\git": {
+    "driver": "dnf",
+    "fields": {
+     "name": "git"
+    },
+    "name": "git"
+   },
+   "dotfiles\\git-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "~/.gitconfig",
+      "src": "gitconfig"
+     }
+    },
+    "name": "git-dotfiles"
+   },
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\homebrew-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "homebrew"
+    },
+    "name": "homebrew-glue"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "script\\homebrew": {
+    "driver": "script",
+    "fields": {
+     "install-cmd": "sudo -v && NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
+     "location": "/home/linuxbrew/.linuxbrew",
+     "name": "homebrew",
+     "uninstall-cmd": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)\"",
+     "upgrade-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" update; break; }; done",
+     "version": {
+      "github": "Homebrew/brew"
+     },
+     "version-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" --version; break; }; done",
+     "version-re": "Homebrew ([0-9][0-9.]*)"
+    },
+    "name": "homebrew"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
    }
   },
   "julia": {
@@ -39689,6 +39858,67 @@
     "name": "jrnl-dotfiles"
    }
   },
+  "jujutsu": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "pacman\\jujutsu": {
+    "driver": "pacman",
+    "fields": {
+     "name": "jujutsu"
+    },
+    "name": "jujutsu"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   }
+  },
   "julia": {
    "glue\\julia-glue": {
     "driver": "glue",
@@ -53532,6 +53762,83 @@
      }
     },
     "name": "jrnl-dotfiles"
+   }
+  },
+  "jujutsu": {
+   "chimera-apk\\curl": {
+    "driver": "chimera-apk",
+    "fields": {
+     "name": "curl"
+    },
+    "name": "curl"
+   },
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "tarball\\jujutsu": {
+    "driver": "tarball",
+    "fields": {
+     "cpu-names": {
+      "aarch64": "aarch64",
+      "x86_64": "x86_64"
+     },
+     "installDir": "$CONFIGSYS_APP_DIR/jujutsu",
+     "name": "jujutsu",
+     "version": {
+      "asset": "jj-v*-$ARCH-unknown-linux-musl.tar.gz",
+      "github": "jj-vcs/jj"
+     }
+    },
+    "name": "jujutsu"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
    }
   },
   "julia-glue": {
@@ -68608,6 +68915,114 @@
      }
     },
     "name": "jrnl-dotfiles"
+   }
+  },
+  "jujutsu": {
+   "apt\\curl": {
+    "driver": "apt",
+    "fields": {
+     "name": "curl"
+    },
+    "name": "curl"
+   },
+   "apt\\git": {
+    "driver": "apt",
+    "fields": {
+     "name": "git"
+    },
+    "name": "git"
+   },
+   "brew\\jujutsu": {
+    "driver": "brew",
+    "fields": {
+     "name": "jj"
+    },
+    "name": "jj"
+   },
+   "dotfiles\\git-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "~/.gitconfig",
+      "src": "gitconfig"
+     }
+    },
+    "name": "git-dotfiles"
+   },
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\homebrew-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "homebrew"
+    },
+    "name": "homebrew-glue"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "script\\homebrew": {
+    "driver": "script",
+    "fields": {
+     "install-cmd": "sudo -v && NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
+     "location": "/home/linuxbrew/.linuxbrew",
+     "name": "homebrew",
+     "uninstall-cmd": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)\"",
+     "upgrade-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" update; break; }; done",
+     "version": {
+      "github": "Homebrew/brew"
+     },
+     "version-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" --version; break; }; done",
+     "version-re": "Homebrew ([0-9][0-9.]*)"
+    },
+    "name": "homebrew"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
    }
   },
   "julia": {
@@ -85939,6 +86354,114 @@
     "name": "jrnl-dotfiles"
    }
   },
+  "jujutsu": {
+   "apt\\curl": {
+    "driver": "apt",
+    "fields": {
+     "name": "curl"
+    },
+    "name": "curl"
+   },
+   "apt\\git": {
+    "driver": "apt",
+    "fields": {
+     "name": "git"
+    },
+    "name": "git"
+   },
+   "brew\\jujutsu": {
+    "driver": "brew",
+    "fields": {
+     "name": "jj"
+    },
+    "name": "jj"
+   },
+   "dotfiles\\git-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "~/.gitconfig",
+      "src": "gitconfig"
+     }
+    },
+    "name": "git-dotfiles"
+   },
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\homebrew-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "homebrew"
+    },
+    "name": "homebrew-glue"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "script\\homebrew": {
+    "driver": "script",
+    "fields": {
+     "install-cmd": "sudo -v && NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
+     "location": "/home/linuxbrew/.linuxbrew",
+     "name": "homebrew",
+     "uninstall-cmd": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)\"",
+     "upgrade-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" update; break; }; done",
+     "version": {
+      "github": "Homebrew/brew"
+     },
+     "version-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" --version; break; }; done",
+     "version-re": "Homebrew ([0-9][0-9.]*)"
+    },
+    "name": "homebrew"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   }
+  },
   "julia": {
    "apt\\curl": {
     "driver": "apt",
@@ -102911,6 +103434,114 @@
     "name": "jrnl-dotfiles"
    }
   },
+  "jujutsu": {
+   "apt\\curl": {
+    "driver": "apt",
+    "fields": {
+     "name": "curl"
+    },
+    "name": "curl"
+   },
+   "apt\\git": {
+    "driver": "apt",
+    "fields": {
+     "name": "git"
+    },
+    "name": "git"
+   },
+   "brew\\jujutsu": {
+    "driver": "brew",
+    "fields": {
+     "name": "jj"
+    },
+    "name": "jj"
+   },
+   "dotfiles\\git-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "~/.gitconfig",
+      "src": "gitconfig"
+     }
+    },
+    "name": "git-dotfiles"
+   },
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\homebrew-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "homebrew"
+    },
+    "name": "homebrew-glue"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "script\\homebrew": {
+    "driver": "script",
+    "fields": {
+     "install-cmd": "sudo -v && NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
+     "location": "/home/linuxbrew/.linuxbrew",
+     "name": "homebrew",
+     "uninstall-cmd": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)\"",
+     "upgrade-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" update; break; }; done",
+     "version": {
+      "github": "Homebrew/brew"
+     },
+     "version-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" --version; break; }; done",
+     "version-re": "Homebrew ([0-9][0-9.]*)"
+    },
+    "name": "homebrew"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   }
+  },
   "julia": {
    "apt\\curl": {
     "driver": "apt",
@@ -119859,6 +120490,114 @@
     "name": "jrnl-dotfiles"
    }
   },
+  "jujutsu": {
+   "apt\\curl": {
+    "driver": "apt",
+    "fields": {
+     "name": "curl"
+    },
+    "name": "curl"
+   },
+   "apt\\git": {
+    "driver": "apt",
+    "fields": {
+     "name": "git"
+    },
+    "name": "git"
+   },
+   "brew\\jujutsu": {
+    "driver": "brew",
+    "fields": {
+     "name": "jj"
+    },
+    "name": "jj"
+   },
+   "dotfiles\\git-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "~/.gitconfig",
+      "src": "gitconfig"
+     }
+    },
+    "name": "git-dotfiles"
+   },
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\homebrew-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "homebrew"
+    },
+    "name": "homebrew-glue"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "script\\homebrew": {
+    "driver": "script",
+    "fields": {
+     "install-cmd": "sudo -v && NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
+     "location": "/home/linuxbrew/.linuxbrew",
+     "name": "homebrew",
+     "uninstall-cmd": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)\"",
+     "upgrade-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" update; break; }; done",
+     "version": {
+      "github": "Homebrew/brew"
+     },
+     "version-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" --version; break; }; done",
+     "version-re": "Homebrew ([0-9][0-9.]*)"
+    },
+    "name": "homebrew"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   }
+  },
   "julia": {
    "apt\\curl": {
     "driver": "apt",
@@ -136788,6 +137527,114 @@
      }
     },
     "name": "jrnl-dotfiles"
+   }
+  },
+  "jujutsu": {
+   "brew\\jujutsu": {
+    "driver": "brew",
+    "fields": {
+     "name": "jj"
+    },
+    "name": "jj"
+   },
+   "dnf\\curl": {
+    "driver": "dnf",
+    "fields": {
+     "name": "curl"
+    },
+    "name": "curl"
+   },
+   "dnf\\git": {
+    "driver": "dnf",
+    "fields": {
+     "name": "git"
+    },
+    "name": "git"
+   },
+   "dotfiles\\git-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "~/.gitconfig",
+      "src": "gitconfig"
+     }
+    },
+    "name": "git-dotfiles"
+   },
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\homebrew-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "homebrew"
+    },
+    "name": "homebrew-glue"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "script\\homebrew": {
+    "driver": "script",
+    "fields": {
+     "install-cmd": "sudo -v && NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
+     "location": "/home/linuxbrew/.linuxbrew",
+     "name": "homebrew",
+     "uninstall-cmd": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)\"",
+     "upgrade-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" update; break; }; done",
+     "version": {
+      "github": "Homebrew/brew"
+     },
+     "version-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" --version; break; }; done",
+     "version-re": "Homebrew ([0-9][0-9.]*)"
+    },
+    "name": "homebrew"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
    }
   },
   "julia": {
@@ -153804,6 +154651,114 @@
      }
     },
     "name": "jrnl-dotfiles"
+   }
+  },
+  "jujutsu": {
+   "brew\\jujutsu": {
+    "driver": "brew",
+    "fields": {
+     "name": "jj"
+    },
+    "name": "jj"
+   },
+   "dnf\\curl": {
+    "driver": "dnf",
+    "fields": {
+     "name": "curl"
+    },
+    "name": "curl"
+   },
+   "dnf\\git": {
+    "driver": "dnf",
+    "fields": {
+     "name": "git"
+    },
+    "name": "git"
+   },
+   "dotfiles\\git-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "~/.gitconfig",
+      "src": "gitconfig"
+     }
+    },
+    "name": "git-dotfiles"
+   },
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\homebrew-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "homebrew"
+    },
+    "name": "homebrew-glue"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "script\\homebrew": {
+    "driver": "script",
+    "fields": {
+     "install-cmd": "sudo -v && NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
+     "location": "/home/linuxbrew/.linuxbrew",
+     "name": "homebrew",
+     "uninstall-cmd": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)\"",
+     "upgrade-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" update; break; }; done",
+     "version": {
+      "github": "Homebrew/brew"
+     },
+     "version-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" --version; break; }; done",
+     "version-re": "Homebrew ([0-9][0-9.]*)"
+    },
+    "name": "homebrew"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
    }
   },
   "julia": {
@@ -173599,6 +174554,90 @@
      }
     },
     "name": "jrnl-dotfiles"
+   }
+  },
+  "jujutsu": {
+   "brew\\jujutsu": {
+    "driver": "brew",
+    "fields": {
+     "name": "jj"
+    },
+    "name": "jj"
+   },
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\homebrew-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "homebrew"
+    },
+    "name": "homebrew-glue"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "script\\homebrew": {
+    "driver": "script",
+    "fields": {
+     "install-cmd": "sudo -v && NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
+     "location": "/home/linuxbrew/.linuxbrew",
+     "name": "homebrew",
+     "uninstall-cmd": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)\"",
+     "upgrade-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" update; break; }; done",
+     "version": {
+      "github": "Homebrew/brew"
+     },
+     "version-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" --version; break; }; done",
+     "version-re": "Homebrew ([0-9][0-9.]*)"
+    },
+    "name": "homebrew"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
    }
   },
   "julia": {
@@ -194734,6 +195773,90 @@
     "name": "jrnl-dotfiles"
    }
   },
+  "jujutsu": {
+   "brew\\jujutsu": {
+    "driver": "brew",
+    "fields": {
+     "name": "jj"
+    },
+    "name": "jj"
+   },
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\homebrew-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "homebrew"
+    },
+    "name": "homebrew-glue"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "script\\homebrew": {
+    "driver": "script",
+    "fields": {
+     "install-cmd": "sudo -v && NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
+     "location": "/home/linuxbrew/.linuxbrew",
+     "name": "homebrew",
+     "uninstall-cmd": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)\"",
+     "upgrade-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" update; break; }; done",
+     "version": {
+      "github": "Homebrew/brew"
+     },
+     "version-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" --version; break; }; done",
+     "version-re": "Homebrew ([0-9][0-9.]*)"
+    },
+    "name": "homebrew"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   }
+  },
   "julia": {
    "brew\\julia": {
     "driver": "brew",
@@ -212081,6 +213204,114 @@
     "name": "jrnl-dotfiles"
    }
   },
+  "jujutsu": {
+   "brew\\jujutsu": {
+    "driver": "brew",
+    "fields": {
+     "name": "jj"
+    },
+    "name": "jj"
+   },
+   "dotfiles\\git-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "~/.gitconfig",
+      "src": "gitconfig"
+     }
+    },
+    "name": "git-dotfiles"
+   },
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\homebrew-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "homebrew"
+    },
+    "name": "homebrew-glue"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "script\\homebrew": {
+    "driver": "script",
+    "fields": {
+     "install-cmd": "sudo -v && NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
+     "location": "/home/linuxbrew/.linuxbrew",
+     "name": "homebrew",
+     "uninstall-cmd": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)\"",
+     "upgrade-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" update; break; }; done",
+     "version": {
+      "github": "Homebrew/brew"
+     },
+     "version-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" --version; break; }; done",
+     "version-re": "Homebrew ([0-9][0-9.]*)"
+    },
+    "name": "homebrew"
+   },
+   "zypper\\curl": {
+    "driver": "zypper",
+    "fields": {
+     "name": "curl"
+    },
+    "name": "curl"
+   },
+   "zypper\\git": {
+    "driver": "zypper",
+    "fields": {
+     "name": "git"
+    },
+    "name": "git"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   }
+  },
   "julia": {
    "brew\\julia": {
     "driver": "brew",
@@ -228804,6 +230035,67 @@
      }
     },
     "name": "jrnl-dotfiles"
+   }
+  },
+  "jujutsu": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "zypper\\jujutsu": {
+    "driver": "zypper",
+    "fields": {
+     "name": "jujutsu"
+    },
+    "name": "jujutsu"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
    }
   },
   "julia": {
@@ -245809,6 +247101,114 @@
      }
     },
     "name": "jrnl-dotfiles"
+   }
+  },
+  "jujutsu": {
+   "apt\\curl": {
+    "driver": "apt",
+    "fields": {
+     "name": "curl"
+    },
+    "name": "curl"
+   },
+   "apt\\git": {
+    "driver": "apt",
+    "fields": {
+     "name": "git"
+    },
+    "name": "git"
+   },
+   "brew\\jujutsu": {
+    "driver": "brew",
+    "fields": {
+     "name": "jj"
+    },
+    "name": "jj"
+   },
+   "dotfiles\\git-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "~/.gitconfig",
+      "src": "gitconfig"
+     }
+    },
+    "name": "git-dotfiles"
+   },
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\homebrew-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "homebrew"
+    },
+    "name": "homebrew-glue"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "script\\homebrew": {
+    "driver": "script",
+    "fields": {
+     "install-cmd": "sudo -v && NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
+     "location": "/home/linuxbrew/.linuxbrew",
+     "name": "homebrew",
+     "uninstall-cmd": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)\"",
+     "upgrade-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" update; break; }; done",
+     "version": {
+      "github": "Homebrew/brew"
+     },
+     "version-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" --version; break; }; done",
+     "version-re": "Homebrew ([0-9][0-9.]*)"
+    },
+    "name": "homebrew"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
    }
   },
   "julia": {
@@ -263947,6 +265347,114 @@
      }
     },
     "name": "jrnl-dotfiles"
+   }
+  },
+  "jujutsu": {
+   "brew\\jujutsu": {
+    "driver": "brew",
+    "fields": {
+     "name": "jj"
+    },
+    "name": "jj"
+   },
+   "dnf\\curl": {
+    "driver": "dnf",
+    "fields": {
+     "name": "curl"
+    },
+    "name": "curl"
+   },
+   "dnf\\git": {
+    "driver": "dnf",
+    "fields": {
+     "name": "git"
+    },
+    "name": "git"
+   },
+   "dotfiles\\git-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "~/.gitconfig",
+      "src": "gitconfig"
+     }
+    },
+    "name": "git-dotfiles"
+   },
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\homebrew-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "homebrew"
+    },
+    "name": "homebrew-glue"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "script\\homebrew": {
+    "driver": "script",
+    "fields": {
+     "install-cmd": "sudo -v && NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
+     "location": "/home/linuxbrew/.linuxbrew",
+     "name": "homebrew",
+     "uninstall-cmd": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)\"",
+     "upgrade-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" update; break; }; done",
+     "version": {
+      "github": "Homebrew/brew"
+     },
+     "version-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" --version; break; }; done",
+     "version-re": "Homebrew ([0-9][0-9.]*)"
+    },
+    "name": "homebrew"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
    }
   },
   "julia": {
@@ -282998,6 +284506,114 @@
      }
     },
     "name": "jrnl-dotfiles"
+   }
+  },
+  "jujutsu": {
+   "brew\\jujutsu": {
+    "driver": "brew",
+    "fields": {
+     "name": "jj"
+    },
+    "name": "jj"
+   },
+   "dnf\\curl": {
+    "driver": "dnf",
+    "fields": {
+     "name": "curl"
+    },
+    "name": "curl"
+   },
+   "dnf\\git": {
+    "driver": "dnf",
+    "fields": {
+     "name": "git"
+    },
+    "name": "git"
+   },
+   "dotfiles\\git-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "~/.gitconfig",
+      "src": "gitconfig"
+     }
+    },
+    "name": "git-dotfiles"
+   },
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\homebrew-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "homebrew"
+    },
+    "name": "homebrew-glue"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "script\\homebrew": {
+    "driver": "script",
+    "fields": {
+     "install-cmd": "sudo -v && NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
+     "location": "/home/linuxbrew/.linuxbrew",
+     "name": "homebrew",
+     "uninstall-cmd": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)\"",
+     "upgrade-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" update; break; }; done",
+     "version": {
+      "github": "Homebrew/brew"
+     },
+     "version-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" --version; break; }; done",
+     "version-re": "Homebrew ([0-9][0-9.]*)"
+    },
+    "name": "homebrew"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
    }
   },
   "julia": {
@@ -302115,6 +303731,114 @@
     "name": "jrnl-dotfiles"
    }
   },
+  "jujutsu": {
+   "brew\\jujutsu": {
+    "driver": "brew",
+    "fields": {
+     "name": "jj"
+    },
+    "name": "jj"
+   },
+   "dnf\\curl": {
+    "driver": "dnf",
+    "fields": {
+     "name": "curl"
+    },
+    "name": "curl"
+   },
+   "dnf\\git": {
+    "driver": "dnf",
+    "fields": {
+     "name": "git"
+    },
+    "name": "git"
+   },
+   "dotfiles\\git-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "~/.gitconfig",
+      "src": "gitconfig"
+     }
+    },
+    "name": "git-dotfiles"
+   },
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\homebrew-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "homebrew"
+    },
+    "name": "homebrew-glue"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "script\\homebrew": {
+    "driver": "script",
+    "fields": {
+     "install-cmd": "sudo -v && NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
+     "location": "/home/linuxbrew/.linuxbrew",
+     "name": "homebrew",
+     "uninstall-cmd": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)\"",
+     "upgrade-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" update; break; }; done",
+     "version": {
+      "github": "Homebrew/brew"
+     },
+     "version-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" --version; break; }; done",
+     "version-re": "Homebrew ([0-9][0-9.]*)"
+    },
+    "name": "homebrew"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   }
+  },
   "julia": {
    "brew\\julia": {
     "driver": "brew",
@@ -320823,6 +322547,114 @@
     "name": "jrnl-dotfiles"
    }
   },
+  "jujutsu": {
+   "apt\\curl": {
+    "driver": "apt",
+    "fields": {
+     "name": "curl"
+    },
+    "name": "curl"
+   },
+   "apt\\git": {
+    "driver": "apt",
+    "fields": {
+     "name": "git"
+    },
+    "name": "git"
+   },
+   "brew\\jujutsu": {
+    "driver": "brew",
+    "fields": {
+     "name": "jj"
+    },
+    "name": "jj"
+   },
+   "dotfiles\\git-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "~/.gitconfig",
+      "src": "gitconfig"
+     }
+    },
+    "name": "git-dotfiles"
+   },
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\homebrew-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "homebrew"
+    },
+    "name": "homebrew-glue"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "script\\homebrew": {
+    "driver": "script",
+    "fields": {
+     "install-cmd": "sudo -v && NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
+     "location": "/home/linuxbrew/.linuxbrew",
+     "name": "homebrew",
+     "uninstall-cmd": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)\"",
+     "upgrade-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" update; break; }; done",
+     "version": {
+      "github": "Homebrew/brew"
+     },
+     "version-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" --version; break; }; done",
+     "version-re": "Homebrew ([0-9][0-9.]*)"
+    },
+    "name": "homebrew"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   }
+  },
   "julia": {
    "apt\\curl": {
     "driver": "apt",
@@ -338011,6 +339843,114 @@
     "name": "jrnl-dotfiles"
    }
   },
+  "jujutsu": {
+   "apt\\curl": {
+    "driver": "apt",
+    "fields": {
+     "name": "curl"
+    },
+    "name": "curl"
+   },
+   "apt\\git": {
+    "driver": "apt",
+    "fields": {
+     "name": "git"
+    },
+    "name": "git"
+   },
+   "brew\\jujutsu": {
+    "driver": "brew",
+    "fields": {
+     "name": "jj"
+    },
+    "name": "jj"
+   },
+   "dotfiles\\git-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "~/.gitconfig",
+      "src": "gitconfig"
+     }
+    },
+    "name": "git-dotfiles"
+   },
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\homebrew-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "homebrew"
+    },
+    "name": "homebrew-glue"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "script\\homebrew": {
+    "driver": "script",
+    "fields": {
+     "install-cmd": "sudo -v && NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
+     "location": "/home/linuxbrew/.linuxbrew",
+     "name": "homebrew",
+     "uninstall-cmd": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)\"",
+     "upgrade-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" update; break; }; done",
+     "version": {
+      "github": "Homebrew/brew"
+     },
+     "version-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" --version; break; }; done",
+     "version-re": "Homebrew ([0-9][0-9.]*)"
+    },
+    "name": "homebrew"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   }
+  },
   "julia": {
    "apt\\curl": {
     "driver": "apt",
@@ -354615,6 +356555,114 @@
     "name": "jrnl-dotfiles"
    }
   },
+  "jujutsu": {
+   "apt\\curl": {
+    "driver": "apt",
+    "fields": {
+     "name": "curl"
+    },
+    "name": "curl"
+   },
+   "apt\\git": {
+    "driver": "apt",
+    "fields": {
+     "name": "git"
+    },
+    "name": "git"
+   },
+   "brew\\jujutsu": {
+    "driver": "brew",
+    "fields": {
+     "name": "jj"
+    },
+    "name": "jj"
+   },
+   "dotfiles\\git-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "~/.gitconfig",
+      "src": "gitconfig"
+     }
+    },
+    "name": "git-dotfiles"
+   },
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\homebrew-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "homebrew"
+    },
+    "name": "homebrew-glue"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "script\\homebrew": {
+    "driver": "script",
+    "fields": {
+     "install-cmd": "sudo -v && NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
+     "location": "/home/linuxbrew/.linuxbrew",
+     "name": "homebrew",
+     "uninstall-cmd": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)\"",
+     "upgrade-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" update; break; }; done",
+     "version": {
+      "github": "Homebrew/brew"
+     },
+     "version-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" --version; break; }; done",
+     "version-re": "Homebrew ([0-9][0-9.]*)"
+    },
+    "name": "homebrew"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   }
+  },
   "julia": {
    "apt\\curl": {
     "driver": "apt",
@@ -370891,6 +372939,114 @@
     "name": "jrnl-dotfiles"
    }
   },
+  "jujutsu": {
+   "apt\\curl": {
+    "driver": "apt",
+    "fields": {
+     "name": "curl"
+    },
+    "name": "curl"
+   },
+   "apt\\git": {
+    "driver": "apt",
+    "fields": {
+     "name": "git"
+    },
+    "name": "git"
+   },
+   "brew\\jujutsu": {
+    "driver": "brew",
+    "fields": {
+     "name": "jj"
+    },
+    "name": "jj"
+   },
+   "dotfiles\\git-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "~/.gitconfig",
+      "src": "gitconfig"
+     }
+    },
+    "name": "git-dotfiles"
+   },
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\homebrew-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "homebrew"
+    },
+    "name": "homebrew-glue"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "script\\homebrew": {
+    "driver": "script",
+    "fields": {
+     "install-cmd": "sudo -v && NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
+     "location": "/home/linuxbrew/.linuxbrew",
+     "name": "homebrew",
+     "uninstall-cmd": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)\"",
+     "upgrade-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" update; break; }; done",
+     "version": {
+      "github": "Homebrew/brew"
+     },
+     "version-cmd": "for b in \"$(command -v brew)\" /home/linuxbrew/.linuxbrew/bin/brew \"$HOME/.linuxbrew/bin/brew\"; do [ -x \"$b\" ] && { \"$b\" --version; break; }; done",
+     "version-re": "Homebrew ([0-9][0-9.]*)"
+    },
+    "name": "homebrew"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   }
+  },
   "julia": {
    "apt\\curl": {
     "driver": "apt",
@@ -387031,6 +389187,67 @@
     "name": "jrnl-dotfiles"
    }
   },
+  "jujutsu": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "xbps\\jujutsu": {
+    "driver": "xbps",
+    "fields": {
+     "name": "jujutsu"
+    },
+    "name": "jujutsu"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   }
+  },
   "julia": {
    "brew\\julia": {
     "driver": "brew",
@@ -401138,6 +403355,67 @@
      }
     },
     "name": "jrnl-dotfiles"
+   }
+  },
+  "jujutsu": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   },
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
+   },
+   "xbps\\jujutsu": {
+    "driver": "xbps",
+    "fields": {
+     "name": "jujutsu"
+    },
+    "name": "jujutsu"
+   }
+  },
+  "jujutsu-dotfiles": {
+   "dotfiles\\jujutsu-dotfiles": {
+    "driver": "dotfiles",
+    "fields": {
+     "config": {
+      "dst": "$XDG_CONFIG_HOME/jj",
+      "src": "jujutsu"
+     }
+    },
+    "name": "jujutsu-dotfiles"
+   }
+  },
+  "jujutsu-glue": {
+   "glue\\jujutsu-glue": {
+    "driver": "glue",
+    "fields": {
+     "glue": "jujutsu"
+    },
+    "name": "jujutsu-glue"
+   },
+   "glue\\shell-glue": {
+    "driver": "glue",
+    "fields": {
+     "loader": "all"
+    },
+    "name": "shell-glue"
    }
   },
   "julia-glue": {

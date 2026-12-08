@@ -129,7 +129,7 @@ profiles: {
 
     dev-tools: [ debhelper  dh-make  gh  git  lazygit  jq  just  protobuf  yq  liquibase  perf  jenkins  po4a  source-highlight  obsidian  ghidra  radare2  faker  grex  raddebugger ]
     autotools: [ autoconf  automake  libtool  pkg-config  bison  flex ]   // the basic C-dev / GNU build toolchain (make/cmake are their own tools)
-    version-control-tools: [ git  lazygit  mercurial  subversion  cvs  perforce  fossil  bazaar  git-lfs  patch ]
+    version-control-tools: [ git  lazygit  jujutsu  mercurial  subversion  cvs  perforce  fossil  bazaar  git-lfs  patch ]
     compression-tools: [ zstd  lz4  p7zip  zip  unzip  unrar  rar ]
     benchmark-tools: [ iozone  fio  ioping  bonnie++  sysbench  stress-ng  hyperfine  mbw  glmark2  vkmark  phoronix-test-suite
         k6  hey  wrk  vegeta  geekbench  unigine-superposition  unigine-heaven  unigine-valley ]

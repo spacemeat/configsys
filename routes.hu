@@ -612,6 +612,16 @@
                        { via: tarball  when: "opensuse"  cpu-names: { x86_64: x64 }  installDir: "$CONFIGSYS_APP_DIR/fossil"  requires: glibc  // no openSUSE package; upstream static binary
                          version: { static: "2.28" }  url: "https://fossil-scm.org/home/uv/fossil-linux-x64-2.28.tar.gz"
                          latest-check: { url: "https://fossil-scm.org/home/uv/download.html"  regex: "x64-([0-9]+[.][0-9]+)[.]tar" } }  { via: brew  name: fossil } ] }   // `refresh` flags a newer fossil release
+        // jujutsu: a git-compatible VCS (`jj`; its repos usually carry a .git beside .jj). Packaged in
+        // Arch extra, Alpine community (3.19+), Void (both libcs) and Tumbleweed; not in Debian/Ubuntu,
+        // Fedora, EL, Leap or Chimera -> the static musl release tarball (runs anywhere), else brew
+        // (`jj`) / cargo (crate `jj-cli`).
+        jujutsu: { attrs: [ CLI FOSS permissive ] suggests: [ jujutsu-dotfiles  jujutsu-glue ]
+            description: "Jujutsu (`jj`) — a Git-compatible version control system: the working copy is a commit, with undo for everything."
+            install: [ { via: native  when: "arch or alpine or void or void_musl or opensuse_tumbleweed or fedora_atomic"  name: { brew: jj  default: jujutsu } }
+                       { via: tarball  cpu-names: { x86_64: x86_64  aarch64: aarch64 }  installDir: "$CONFIGSYS_APP_DIR/jujutsu"
+                         version: { github: jj-vcs/jj  asset: "jj-v*-$ARCH-unknown-linux-musl.tar.gz" } }
+                       { via: brew  name: jj }  { via: cargo  name: jj-cli  standing: never-auto  version: { crates: jj-cli } } ] }   // cargo: a long Rust build; pinnable, never the default
         perforce: { attrs: [ CLI app proprietary freemium ] description: "Perforce P4 (formerly Helix Core) — the `p4` command-line client (the `p4d` server is Perforce's separate `p4-server` package)." standing: never-auto
             install: [   // Perforce's own package repo (no distro-native packages); codenames bump as they add releases
                 { via: native  when: "ubuntu"  name: p4-cli   // `helix-cli` is now a transitional stub for p4-cli (the P4 rebrand)
@@ -4886,6 +4896,8 @@
         luarocks-glue: { description: "luarocks shell setup, linked into place." install: [ { via: glue  requires: shell-glue  glue: luarocks } ] }
         maven-dotfiles: { description: "maven config, linked into place." install: [ { via: dotfiles  config: { src: maven-settings.xml  dst: ~/.m2/settings.xml } } ] }
         maxima-dotfiles: { description: "maxima config, linked into place." install: [ { via: dotfiles  config: { src: maxima  dst: ~/.maxima } } ] }
+        jujutsu-dotfiles: { description: "jujutsu config, linked into place." install: [ { via: dotfiles  config: { src: jujutsu  dst: $XDG_CONFIG_HOME/jj } } ] }
+        jujutsu-glue: { description: "jujutsu shell setup, linked into place." install: [ { via: glue  requires: shell-glue  glue: jujutsu } ] }
         mercurial-dotfiles: { description: "mercurial config, linked into place." install: [ { via: dotfiles  config: { src: hgrc  dst: ~/.hgrc } } ] }
         // micro keeps runtime state in its config dir (backups/, buffers/ = undo/cursor history), so
         // link the user-authored configuration only, file by file — never the whole dir.
