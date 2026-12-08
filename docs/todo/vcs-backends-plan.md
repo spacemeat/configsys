@@ -1,6 +1,6 @@
 # VCS backends — git behind a `Vcs` class, plus hg, fossil, jj, svn, cvs and p4
 
-> **Status: PLAN** — decisions locked 2026-12-08 (grill rounds 1–2); nothing built.
+> **Status: PLAN** — decisions locked 2026-12-08 (grill rounds 1–2, open questions settled); nothing built.
 
 ## Goal
 
@@ -66,6 +66,18 @@ ls-tree, ls-files, init, for-each-ref, diff-tree, clean, checkout-index, branch,
 9. **Plugin ABI:** the `Vcs` base class and `register_vcs(name, cls)` join the frozen ABI, pinned by
    `test/test_abi_surface.py`. `register_transport` stays for sources that are not a VCS (tarball,
    OCI).
+
+10. **Held changes live in the state dir**, not the repo, so a machine reinstall that loses the state
+    dir loses them (rare: they're meant to be pushed soon). `plugin push`, the ↑ chip and `plugin
+    remove` keep reminding you while any are held. If this turns muddy in practice, revisit (e.g.
+    keep them in a configsys-owned dir inside the checkout).
+11. **`plugin set-source` may change a plugin's VCS** (git → hg, svn → fossil, …). Same remote, new
+    URL: it still re-points the clone in place (`_retarget_clone`). A different VCS: it takes `plugin
+    add --replace`'s retarget path instead — move the old clone aside, clone the new source with its
+    VCS, restore the old clone if that fails, drop the old declaration only once the new one syncs.
+    `local_work` becomes VCS-aware and counts held changes, so unpushed work in the old clone is kept
+    (`<name>.replaced-<stamp>`), never deleted. The old system's history is NOT converted (that's
+    `hg convert` / `git-remote-hg` territory, the user's to run first); configsys says so.
 
 ## Defaults (proposed; veto any)
 
@@ -136,7 +148,8 @@ and plugins don't break.
    (PrimaryRepo, the plugin transport, review, plugin init, source, go-install) behind it with **no
    behavior change** — the full suite and `test/routing_golden.json` unchanged, the pretend sweeps
    green. Capability flags and the two halves land here, shaped by git.
-1. **Detection + settings.** `detect()` from disk with `vcs-preference:` tie-breaks, `for_source()`
+1. **Detection + settings.** (+ decision 11: `set-source` across VCSes, VCS-aware `local_work`.)
+   `detect()` from disk with `vcs-preference:` tie-breaks, `for_source()`
    from schemes and the `vcs:` plugin-entry field, the `check` mismatch warning, the setting row,
    missing-tool errors naming the component, the `jujutsu` component.
 2. **Distributed backends:** hg, fossil, jj — full primary support (journal commits, push/combine
@@ -170,11 +183,3 @@ and plugins don't break.
   worth revisiting once phase 2 shows how it behaves).
 - Breezy/bzr, pijul, darcs as core backends (plugin territory, decision 9).
 - Signed-commit verification for hg/fossil beyond what their own tools report.
-
-## Open questions backlog
-
-- Does a held change survive a machine reinstall? (It lives in the state dir, not the repo — today
-  an unpushed git commit lives in the repo.) Proposal: keep it in the state dir, and `plugin push`
-  reminds you while any are held.
-- Should `plugin set-source` be allowed to change a plugin's VCS (git → hg migration), or refuse and
-  ask for remove + add?
