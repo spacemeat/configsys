@@ -1,6 +1,7 @@
 '''tools/reviewaudit.py — the /review-code area map: glob matching, coverage gaps, carry-over
-lookup of the earlier review. (Whether the shipped map covers today's tree is the skill's Phase 0
-check, not CI's: a new module shouldn't fail the suite.)'''
+lookup of the earlier review — and the shipped map covering today's tree, so every module stays
+reviewable (a new one needs an area in .claude/skills/review-code/areas.hu, like a new driver needs
+its inventory row).'''
 
 import importlib.util
 import subprocess
@@ -100,3 +101,12 @@ def test_shipped_map_loads_and_every_area_is_well_formed():
         assert spec.get('title'), key
         assert spec['cross'] or spec['files'], key
         assert spec.get('effort', 'xhigh') in ('high', 'xhigh', 'max'), key
+
+
+def test_the_shipped_map_owns_every_tracked_file():
+    amap = ra.load_map()
+    gaps = ra.coverage(amap, ra.tracked_files())
+    assert not gaps['unowned'], ('give these files an area in .claude/skills/review-code/areas.hu: '
+                                 + ', '.join(gaps['unowned']))
+    assert not gaps['dead_globs'], f'globs that match nothing: {gaps["dead_globs"]}'
+    assert not gaps['missing_context'], f'context paths that are gone: {gaps["missing_context"]}'

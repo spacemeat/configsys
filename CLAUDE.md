@@ -367,7 +367,8 @@ unpublished; the project runs clone-first.)
   (`FakeRunner`, `git`, `primary_remote`) live in `test/fakes.py`. Inventory tests fail until a new
   thing is wired in: `test_driver_inventory.py` (a driver), `test_pretend_sweep.py` `VERBS` /
   `test_tui_pretend_sweep.py` (a write path), `test_primary_journal.py` `WRITES` (a primary
-  writer), `test_abi_surface.py` (the frozen ABI), and `test_parity.py` — `configsys/parity.py`
+  writer), `test_abi_surface.py` (the frozen ABI), `test_reviewaudit.py` (a new module needs a
+  `/review-code` area in `.claude/skills/review-code/areas.hu`), and `test_parity.py` — `configsys/parity.py`
   classifies every CLI verb and TUI screen action (its counterpart, `cli-only:`/`tui-only:` with
   why, or a named `tui-gap:`), so a new verb or key needs a row; `test_cli_verbs_main.py` drives the
   verbs through `main`, `test_golden.py` holds resolution to `test/routing_golden.json`.

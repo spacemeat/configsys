@@ -143,7 +143,8 @@ code they touch, or in the README's own Test-gaps section.
 2. Directories: the review dir `REV=docs/review-$(date +%Y-%m)` (append `-2`, `-3` if it exists); the
    run dir `RUN=<scratchpad>/review-<date>/` for JSON and scratch work (it does not survive the
    session — everything durable goes in `$REV`).
-3. **Area-map coverage:** `.venv/bin/python tools/reviewaudit.py coverage` must exit 0. An `unowned`
+3. **Area-map coverage:** `.venv/bin/python tools/reviewaudit.py coverage` must exit 0 (the suite's
+   `test_reviewaudit.py` enforces this between reviews too, so it normally already does). An `unowned`
    file goes to the area that fits it (a new subsystem over ~1k lines gets its own area, with a
    `focus:` and a `context:`); a `dead glob` or `missing context` is fixed in
    `.claude/skills/review-code/areas.hu`. Map changes are committed with the review. Then
