@@ -16,7 +16,7 @@
 //   effort:  reviewer effort override (default xhigh)
 {
     track: [ "configsys/**/*.py"  "tools/*"  "glue/**"  "configsys.sh"  "test/**"  "examples/**"
-             ".claude/hooks/*"  "pyproject.toml" ]
+             "pyproject.toml" ]
 
     areas: {
         routing: {
@@ -49,7 +49,7 @@
         }
         plugins: {
             title: "Plugins: sync, trust, review, lock"
-            files: [ "configsys/plugins.py"  "examples/**" ]
+            files: [ "configsys/plugins.py"  "configsys/review.py"  "configsys/hudiff.py"  "examples/**" ]
             context: [ "docs/plugins.md"  "configsys/driver.py" ]
             focus: [
                 "the trust model: content-hash identity, command_source_trusted, ships_executable_data — does every command-carrying data path go through it?"
@@ -78,7 +78,7 @@
                      "configsys/drivers/aur.py"  "configsys/drivers/zypper.py"  "configsys/drivers/apk.py"
                      "configsys/drivers/xbps.py"  "configsys/drivers/brew.py"  "configsys/drivers/rpm_ostree.py"
                      "configsys/drivers/flatpak.py"  "configsys/drivers/snap.py"
-                     "configsys/drivers/native_pkg_file.py" ]
+                     "configsys/drivers/native_pkg_file.py"  "configsys/drivers/chimera_apk.py" ]
             context: [ "configsys/runner.py"  "configsys/app.py"  "test/test_abi_surface.py"
                        "test/test_driver_inventory.py"  ".claude/skills/add-driver/SKILL.md" ]
             focus: [
@@ -154,7 +154,7 @@
                      "configsys/versionsweep.py"  "configsys/floorderive.py"  "configsys/flooradvise.py"
                      "configsys/orphans.py"  "configsys/reportgen.py"  "configsys/report.py"
                      "configsys/rebootcheck.py"  "configsys/refreshstate.py"  "configsys/startuptiming.py"
-                     "configsys/runner.py"  "configsys/osdetect.py"  "configsys/osversion.py"
+                     "configsys/runner.py"  "configsys/privilege.py"  "configsys/osdetect.py"  "configsys/osversion.py"
                      "configsys/paths.py"  "configsys/splashes.py"  "configsys/probecache.py" ]
             context: [ "docs/versioned-requires.md"  "docs/orphans.md" ]
             focus: [
@@ -203,7 +203,7 @@
         }
         tests-tools: {
             title: "Test suite + maintenance tools"
-            files: [ "test/**"  "tools/*"  ".claude/hooks/*"  "pyproject.toml" ]
+            files: [ "test/**"  "tools/*"  "pyproject.toml" ]
             context: [ ".claude/skills/update-docs/SKILL.md"  ".claude/skills/update-component/SKILL.md" ]
             focus: [
                 "the suite AS A WHOLE: read the shared infrastructure (conftest, fixtures, helpers, sandbox homes) line by line; each area's reviewer reads its own modules' test files, so you sample individual tests rather than read all ~28k lines"
