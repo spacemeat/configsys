@@ -17,18 +17,18 @@ A `Section` carries its direction, a title that names the action that would take
 the key from the keymap, the CLI with the command), its commits and its `File`s. `render` turns
 sections into role-tagged lines that the TUI pane and `configsys plugin diff` both print, so the two
 can't say different things. Every git call here is read-only (`--no-optional-locks`) and goes
-through `primarygit.PrimaryRepo` (argv, scrubbed env); the fetches that come first are the caller's
+through the git backend, `vcs.git.Git` (argv, scrubbed env); the fetches that come first are the caller's
 (`plugins.fetch_ref` / `review_fetch`, `primarygit.fetch`).
 '''
 
 import os
 from dataclasses import dataclass, field
 
-from .primarygit import PrimaryRepo, _is_bytecode, count_phrase
+from .primarygit import count_phrase
+from .vcs.git import EMPTY_TREE, Git as PrimaryRepo, is_bytecode as _is_bytecode
 
 IN, OUT = 'in', 'out'
 ARROW = {IN: '↓', OUT: '↑'}
-EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'   # git's well-known empty tree
 
 # The actions a title may name: placeholder -> (the keymap action in the `plugins` scope, its verb).
 ACTIONS = {'push': ('push', 'push'), 'sync': ('sync', 'sync'), 'update': ('update', 'update'),

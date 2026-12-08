@@ -16,6 +16,7 @@ import shlex
 
 from ..driver import Driver
 from ..runner import Result
+from ..vcs.git import GitSync
 
 _AUR_GIT = 'https://aur.archlinux.org/{pkg}.git'
 # an AUR pkgname (the AUR's own rule): one path segment, so a build dir can't escape its root
@@ -68,7 +69,7 @@ class Aur(Driver):
             'set -e',
             'B="$(mktemp -d "${TMPDIR:-/tmp}/configsys-aur.XXXXXX")"',
             'trap \'rm -rf "$B"\' EXIT',
-            f'git clone --depth 1 {shlex.quote(url)} "$B/{pkg}"',
+            GitSync.sh_shallow_clone(shlex.quote(url), f'"$B/{pkg}"'),
             f'cd "$B/{pkg}"',
             'makepkg -si --noconfirm',
         ])

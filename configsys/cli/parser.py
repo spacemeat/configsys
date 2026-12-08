@@ -82,13 +82,8 @@ def _version_string():
     '''`configsys <version> (<short commit>)` — the commit when it runs from a git clone (the usual
     clone-first install), for an issue someone files by hand (G6).'''
     from .. import __version__
-    import subprocess
-    try:
-        sha = subprocess.run(['git', '-C', str(Path(__file__).resolve().parent.parent), 'rev-parse',
-                              '--short', 'HEAD'], capture_output=True, text=True, timeout=5,
-                             stdin=subprocess.DEVNULL).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        sha = ''
+    from ..vcs.git import Git
+    sha = Git.short_head(Path(__file__).resolve().parent.parent)
     return f'configsys {__version__}' + (f' ({sha})' if sha else '')
 
 

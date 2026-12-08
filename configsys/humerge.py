@@ -37,7 +37,6 @@ name list's order or duplicates. `primarygit` runs it isolated (`python -I -c`, 
 / merge (`git -c merge.configsys.driver=…`), so nothing is configured permanently.
 '''
 
-import subprocess
 import sys
 from difflib import SequenceMatcher
 
@@ -481,11 +480,9 @@ def _line_merge(base, mine, theirs, marker_size=None):
     '''git's own line merge, as bytes: (rc, text). rc 0 = clean, 1..127 = conflicts left (markers
     labelled by machine), anything else = merge-file couldn't (a binary file) and the text is
     meaningless.'''
-    argv = ['git', 'merge-file', '-p', '-L', 'this machine', '-L', 'base', '-L', 'your other machine']
-    if marker_size and str(marker_size).isdigit():
-        argv.append(f'--marker-size={marker_size}')
-    r = subprocess.run(argv + [mine, base, theirs], capture_output=True)
-    return r.returncode, r.stdout
+    from .vcs.git import Git
+    return Git.merge_file(base, mine, theirs, ('this machine', 'base', 'your other machine'),
+                          marker_size)
 
 
 def _as_sets(data, path=()):

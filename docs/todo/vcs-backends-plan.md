@@ -1,6 +1,6 @@
 # VCS backends — git behind a `Vcs` class, plus hg, fossil, jj, svn, cvs and p4
 
-> **Status: PLAN** — decisions locked 2026-12-08 (grill rounds 1–2, open questions settled); nothing built.
+> **Status: IN PROGRESS** — decisions locked 2026-12-08; phase 0 done (git behind `configsys/vcs/`); phases 1–6 not started.
 
 ## Goal
 
@@ -144,10 +144,22 @@ and plugins don't break.
 
 ## Phases
 
-0. **Extract git.** Introduce `configsys/vcs/` with `Vcs` + `Git`; move every git call site
+0. **Extract git.** *(done)* Introduce `configsys/vcs/` with `Vcs` + `Git`; move every git call site
    (PrimaryRepo, the plugin transport, review, plugin init, source, go-install) behind it with **no
    behavior change** — the full suite and `test/routing_golden.json` unchanged, the pretend sweeps
    green. Capability flags and the two halves land here, shaped by git.
+   *As built:* `configsys/vcs/{base,git}.py` — `Vcs` (repository half: `primarygit.PrimaryRepo` moved
+   in, plus `head`, `push_url`, `count`, `unshared_work`, `has_identity`, `commit_paths`,
+   `signature`/`head_signed`, `fetch`) and `VcsSync` (sync half through the runner: clone, update,
+   checkout, sync_target, unsigned_commits, remote tags/branches, fetch_rev, the review cache,
+   `plugin init`, origin/push URLs, and the `sh_*` fragments for source/go-install/aur). plugins.py,
+   review.py, humerge, reportgen, `--version`, `plugin init`/set-source and the three drivers are
+   thin callers; every rendered command was checked byte-identical against the previous commit.
+   `test/test_vcs_backends.py` pins the contract and fails on a git command spelled outside
+   `configsys/vcs/`. **Left for phase 2:** primarygit's push / combine / undo / log flows still speak
+   git through `repo.git(...)` (inside the backend's runner, but not yet behind contract methods);
+   they move behind `Vcs` methods once hg gives the contract a second shape. User-facing hints that
+   name git commands (`git -C … log`) likewise become per-backend then.
 1. **Detection + settings.** (+ decision 11: `set-source` across VCSes, VCS-aware `local_work`.)
    `detect()` from disk with `vcs-preference:` tie-breaks, `for_source()`
    from schemes and the `vcs:` plugin-entry field, the `check` mismatch warning, the setting row,

@@ -25,6 +25,7 @@ import re
 import shlex
 
 from ..runner import Result
+from ..vcs.git import GitSync
 from ._module import ModuleDriver
 
 _GOBIN = '~/go/bin'                       # the default GOBIN, when nothing else says (no `paths`)
@@ -153,9 +154,9 @@ class GoInstall(ModuleDriver):
         m = _PSEUDO_RE.search(version)
         ref = m.group(1) if m else ('v' + version.lstrip('v'))
         repo = rc.fields.get('repo') or f'https://{self._path(rc)}'
+        checkout = '"$tmp/src"'
         cmd = (f'tmp=$(mktemp -d) || exit 1; '
-               f'git clone --quiet --filter=blob:none {shlex.quote(repo)} "$tmp/src" && '
-               f'git -C "$tmp/src" checkout --quiet {shlex.quote(ref)} && '
+               f'{GitSync.sh_temp_checkout(shlex.quote(repo), checkout, shlex.quote(ref))} && '
                f'( cd "$tmp/src" && {self.tool()} install . ); '
                f'rc=$?; rm -rf "$tmp"; exit $rc')
         return self.runner.run(cmd, capture=False)

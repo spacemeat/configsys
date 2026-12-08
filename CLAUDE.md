@@ -223,8 +223,13 @@ configsys COMMITS its own edits to it from a WRITE JOURNAL (`primarygit`): every
 into the primary calls `primarygit.will_write(path)` BEFORE writing (a code plugin's driver: the
 frozen `Driver.will_write`) — a new writer must too; `test/test_primary_journal.py` `WRITES` fails
 until it is — and `commit()` commits exactly the recorded paths that changed (never your hand edits;
-nothing on a detached primary or under --pretend). Every git call goes through
-`primarygit.PrimaryRepo`; `.hu` files merge structurally (`humerge`, git's merge driver for that one
+nothing on a detached primary or under --pretend). Every git call in the codebase goes through a
+version-control backend in `configsys/vcs/` (`vcs.git.Git` — the repository half, the primary's
+argv-and-scrubbed-env discipline, `primarygit.PrimaryRepo` is its old name — and `vcs.git.GitSync`,
+the sync half through the runner: plugin sync, review cache, `plugin init`, and the shell fragments
+the source/go-install/aur drivers splice in); `test/test_vcs_backends.py` fails on a git command
+spelled anywhere else. hg/fossil/jj/svn/cvs/p4 backends are planned (docs/todo/vcs-backends-plan.md);
+`.hu` files merge structurally (`humerge`, git's merge driver for that one
 command only); humon TEXT surgery is ONE module, `configsys/hutext.py`. Publishing (`plugin push` /
 Plugins `P`: one undoable combine, every question a `primarygit.Question`), the `primary-push`
 modes, the ↑↓● state, `primary-verify: signed` (top config only) and `plugin log` / `plugin undo`

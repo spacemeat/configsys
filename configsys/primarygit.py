@@ -17,195 +17,30 @@ nothing is committed and you're told once how to set one — configsys never inv
 Commit bodies name the configsys machine (`machine:`), never the hostname. The bracket is
 best-effort: whatever goes wrong in it is a note, never a crash of the command.
 
-Every git call goes through `PrimaryRepo` (docs/done/primary-safety-plan.md): argv lists, never a
-shell; bytes in and `os.fsdecode` out, so a file name that isn't UTF-8 is just a name; literal
-pathspecs, passed on stdin, so a `[` in a name is no glob and a long list no overflow; and an env
+Every git call goes through the git backend, `vcs.git.Git` (`PrimaryRepo` is its old name here;
+docs/done/primary-safety-plan.md): argv lists, never a shell; literal pathspecs on stdin; and an env
 without git's repository-locating variables, so a `GIT_DIR` from a vcsh / yadm session can't send a
-commit to another repository.
+commit to another repository. The push / combine / undo / log flows below still speak git through
+`repo.git(...)`; they move behind the backend contract when a second backend needs them
+(docs/todo/vcs-backends-plan.md, phase 2).
 '''
 
 import hashlib
 import os
 import re
 import shlex
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
 from . import layers
+from .vcs.git import (Git, GitResult, _LOCATING_VARS, _err, _locating_vars, _scrub,  # noqa: F401
+                      is_bytecode)
 
 
-# git's repository-locating variables (`git rev-parse --local-env-vars`, as of git 2.34) — removed from
-# the env of every primary git call, so the primary is always the repository at `PrimaryRepo.root`
-_LOCATING_VARS = frozenset({
-    'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT',
-    'GIT_OBJECT_DIRECTORY', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_IMPLICIT_WORK_TREE', 'GIT_GRAFT_FILE',
-    'GIT_INDEX_FILE', 'GIT_NO_REPLACE_OBJECTS', 'GIT_REPLACE_REF_BASE', 'GIT_PREFIX',
-    'GIT_INTERNAL_SUPER_PREFIX', 'GIT_SHALLOW_FILE', 'GIT_COMMON_DIR'})
-_locating_cache = []
-
-
-def _locating_vars():
-    '''The variables to scrub: git's own list when it can say, unioned with the known ones.'''
-    if not _locating_cache:
-        try:
-            out = subprocess.run(['git', 'rev-parse', '--local-env-vars'], capture_output=True,
-                                 text=True, env=_scrub(os.environ, _LOCATING_VARS), timeout=10).stdout
-            _locating_cache.append(_LOCATING_VARS | set(out.split()))
-        except Exception:                              # noqa: BLE001 — the known list will do
-            _locating_cache.append(_LOCATING_VARS)
-    return _locating_cache[0]
-
-
-def _scrub(env, names):
-    return {k: v for k, v in env.items() if k not in names}
-
-
-class GitResult:
-    '''One git run: `out` is the raw bytes; `stdout` decodes them losslessly (surrogateescape, so
-    a non-UTF-8 name round-trips through `os.fsencode`).'''
-
-    def __init__(self, returncode, out, err):
-        self.returncode, self.out = returncode, out or b''
-        self.stdout = self.out.decode('utf-8', 'surrogateescape')
-        self.stderr = (err or b'').decode('utf-8', 'replace')
-
-    @property
-    def ok(self):
-        return self.returncode == 0
-
-
-def _is_bytecode(path):
-    '''A git status path (bytes) that is Python bytecode: under a `__pycache__/` dir, or *.pyc.'''
-    return path.endswith(b'.pyc') or b'__pycache__' in path.rstrip(b'/').split(b'/')
-
-
-class PrimaryRepo:
-    '''The one way this module runs git on the primary's checkout at `root`.'''
-
-    def __init__(self, root):
-        self.root = Path(root)
-
-    def env(self):
-        return _scrub(os.environ, _locating_vars())
-
-    def network_env(self, interactive):
-        '''The env for fetch / push. Interactive (the CLI on a terminal): git may ask for a passphrase.
-        Otherwise it never prompts: no terminal prompt, no credential-manager popup, and ssh in
-        BatchMode — appended to YOUR ssh command (git's order: $GIT_SSH_COMMAND, else core.sshCommand,
-        else the $GIT_SSH program, else ssh), so a key or proxy you configured there keeps working.'''
-        env = self.env()
-        if interactive:
-            return env
-        env.update(GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='never')
-        ssh = (os.environ.get('GIT_SSH_COMMAND') or self.config('core.sshCommand')
-               or (shlex.quote(os.environ['GIT_SSH']) if os.environ.get('GIT_SSH') else 'ssh'))
-        env['GIT_SSH_COMMAND'] = ssh if 'BatchMode' in ssh else f'{ssh} -o BatchMode=yes'
-        return env
-
-    def git(self, *args, paths=None, env=None, input=None):
-        '''Run `git <args>` in the primary. `paths` go as a NUL-separated pathspec list on stdin
-        (`--pathspec-from-file`), never on the command line. An EMPTY `paths` runs nothing: to git an
-        empty pathspec file is no pathspec — every path (primary-17).'''
-        if paths is not None and not paths:
-            return GitResult(0, b'', b'')
-        argv = ['git', '-C', str(self.root), '--literal-pathspecs', *args]
-        if paths is not None:
-            argv += ['--pathspec-from-file=-', '--pathspec-file-nul']
-            input = b'\0'.join(os.fsencode(p) for p in paths)
-        cp = subprocess.run(argv, input=input, capture_output=True, env=env or self.env(),
-                            stdin=subprocess.DEVNULL if input is None else None)
-        return GitResult(cp.returncode, cp.stdout, cp.stderr)
-
-    def text(self, *args):
-        '''The trimmed output of a successful `git <args>`, else ''.'''
-        r = self.git(*args)
-        return r.stdout.strip() if r.ok else ''
-
-    def config(self, key):
-        return self.text('config', key)
-
-    def branch(self):
-        return self.text('symbolic-ref', '--short', '-q', 'HEAD')
-
-    def has_ref(self, ref):
-        return self.git('rev-parse', '--verify', '--quiet', ref).ok
-
-    def ahead_behind(self, upstream):
-        '''(commits on HEAD not on `upstream`, commits on `upstream` not on HEAD); (0, 0) if unknown.'''
-        try:
-            a, b = self.text('rev-list', '--left-right', '--count', f'HEAD...{upstream}').split()
-            return int(a), int(b)
-        except ValueError:
-            return 0, 0
-
-    def dirty(self):
-        '''The set of paths with uncommitted changes (tracked or untracked), or None. git-ignored
-        files never show, and neither does untracked Python bytecode (`__pycache__/`, `*.pyc`) —
-        importing a code plugin can leave some, and it is nobody's work.'''
-        r = self.git('--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all')
-        if not r.ok:
-            return None
-        out, parts = set(), r.out.split(b'\0')
-        i = 0
-        while i < len(parts):
-            entry = parts[i]
-            if entry[:3] == b'?? ' and _is_bytecode(entry[3:]):
-                pass
-            elif len(entry) > 3:
-                out.add(os.fsdecode(entry[3:]))
-                xy = entry[:2]                         # a rename/copy carries its source next — in
-                if b'R' in xy or b'C' in xy:           # either column (` R` after `git add -N`)
-                    i += 1
-                    if xy[1:] == b'R' and i < len(parts) and parts[i]:
-                        out.add(os.fsdecode(parts[i]))   # a worktree rename's source is still in
-                        #                                  the index: its deletion is a change too
-            i += 1
-        return out
-
-    def unmerged(self):
-        r = self.git('diff', '--name-only', '--diff-filter=U', '-z')
-        return sorted(os.fsdecode(p) for p in r.out.split(b'\0') if p) if r.ok else []
-
-    def unmerged_entries(self, paths):
-        '''{path: {stage: (mode, blob)}} for the unmerged index entries of `paths` (a few: ls-files
-        takes no pathspec on stdin, so they go after `--` — literal, like every pathspec here).'''
-        r = self.git('ls-files', '-u', '-z', '--', *paths)
-        out = {}
-        for rec in (r.out.split(b'\0') if r.ok else []):
-            if b'\t' in rec:
-                meta, name = rec.split(b'\t', 1)
-                mode, blob, stage = meta.decode().split()
-                out.setdefault(os.fsdecode(name), {})[int(stage)] = (mode, blob)
-        return out
-
-    def stage(self, n, path):
-        '''The bytes of `path` at merge stage `n` (1 base, 2 ours, 3 theirs), or None.'''
-        r = self.git('show', f':{n}:{path}')
-        return r.out if r.ok else None
-
-    def in_progress(self):
-        ''''merge' / 'rebase' / 'cherry-pick' / 'revert' when the checkout is in the middle of one
-        (yours, or one an interrupted configsys left), else None.'''
-        markers = (('MERGE_HEAD', 'merge'), ('rebase-merge', 'rebase'), ('rebase-apply', 'rebase'),
-                   ('CHERRY_PICK_HEAD', 'cherry-pick'), ('REVERT_HEAD', 'revert'))
-        r = self.git('rev-parse', *(a for m, _ in markers for a in ('--git-path', m)))   # one spawn
-        paths = r.stdout.splitlines() if r.ok else []
-        for p, (_marker, what) in zip(paths, markers):
-            if p and (Path(p) if os.path.isabs(p) else self.root / p).exists():
-                return what
-        return None
-
-    def ignored(self):
-        '''The set of ignored, untracked paths in the checkout (a `.cfs` dir's secrets), or set().'''
-        r = self.git('ls-files', '--others', '--ignored', '--exclude-standard', '-z')
-        return {os.fsdecode(p) for p in r.out.split(b'\0') if p} if r.ok else set()
-
-    def incoming(self, upstream):
-        '''The paths `upstream` changed since it and HEAD diverged.'''
-        r = self.git('diff', '--name-only', '-z', f'HEAD...{upstream}')
-        return {os.fsdecode(p) for p in r.out.split(b'\0') if p} if r.ok else set()
+# Every git call goes through the git backend (configsys/vcs/git.py); these names are its old home.
+PrimaryRepo = Git
+_is_bytecode = is_bytecode
 
 
 class Snapshot:
@@ -263,7 +98,7 @@ def primary_root(ctx):
     if not name:
         return None
     root = Path(ctx.paths.plugins_dir) / name
-    return (root, name) if (root / '.git').exists() else None
+    return (root, name) if Git.holds(root) else None
 
 
 def snapshot(ctx):
@@ -391,12 +226,7 @@ def _commit_paths(repo, ident, paths, subject, body, hooks=True):
     '''Stage and commit exactly `paths` (literal, through stdin). (ok, git's complaint). configsys's
     own edits commit with `hooks=False` (`--no-verify`: a global pre-commit hook must not run on every
     TUI write); your signing setting applies either way.'''
-    add = repo.git('add', '-A', paths=paths)
-    if not add.ok:
-        return False, _err(add, 200)
-    committed = repo.git(*ident, 'commit', '-q', *([] if hooks else ['--no-verify']), '-m', subject,
-                         '-m', body, paths=paths)
-    return committed.ok, _err(committed, 200)
+    return repo.commit_paths(paths, subject, body, hooks=hooks, ident=ident)
 
 
 def _machine(ctx):
@@ -419,7 +249,7 @@ def _has_ident(ctx, repo):
     seen = ctx.__dict__.setdefault('_primarygit_ident', {})
     key = str(repo.root)
     if key not in seen:
-        seen[key] = repo.git('var', 'GIT_AUTHOR_IDENT').ok and repo.git('var', 'GIT_COMMITTER_IDENT').ok
+        seen[key] = repo.has_identity()
     return seen[key]
 
 
@@ -457,7 +287,7 @@ def local_work(root, source=None):
     lost = []
     if source is not None and _plugins.is_local_authored(source, root):
         lost.append('it is its own source (authored here, e.g. by `plugin init`) — the only copy')
-    if not (root / '.git').exists():
+    if not Git.holds(root):
         return lost
     try:
         repo = PrimaryRepo(root)
@@ -467,18 +297,9 @@ def local_work(root, source=None):
         if dirty:
             lost.append(f'{len(dirty)} uncommitted change(s): {", ".join(sorted(dirty)[:5])}'
                         + (' …' if len(dirty) > 5 else ''))
-        remotes = repo.text('remote')
-        if not remotes:
-            n = repo.text('rev-list', '--count', '--all')
-            if n and n != '0' and not lost:
-                lost.append(f'no remote: its {n} commit(s) exist only here')
-        else:
-            n = repo.text('rev-list', '--count', 'HEAD', '--branches', '--not', '--remotes', '--tags')
-            if n and n != '0':
-                lost.append(f'{n} commit(s) not on any remote (not pushed yet)')
-        stashes = [s for s in repo.text('stash', 'list').splitlines() if s]
-        if stashes:
-            lost.append(f'{len(stashes)} stash(es)')
+        for line in repo.unshared_work():
+            if not (line.startswith('no remote:') and lost):   # authored here / dirty already says it
+                lost.append(line)
     except Exception:                                  # noqa: BLE001
         lost.append('git could not inspect it')
     return lost
@@ -498,8 +319,8 @@ def state(ctx):
         first = not repo.has_ref(f'origin/{branch}')
         if not first:
             ahead, behind = repo.ahead_behind(f'origin/{branch}')
-        elif repo.text('remote', 'get-url', '--push', 'origin'):
-            ahead, behind = int(repo.text('rev-list', '--count', 'HEAD') or 0), 0   # never pushed
+        elif repo.push_url():
+            ahead, behind = repo.count('HEAD'), 0                      # never pushed
         else:
             return None
         return PrimaryState(pr[1], branch, ahead, behind, bool(repo.dirty()), first)
@@ -511,7 +332,7 @@ def head(ctx):
     '''The primary's HEAD commit, or None — so a caller can tell whether a push / undo moved it.'''
     try:
         pr = primary_root(ctx)
-        return (PrimaryRepo(pr[0]).text('rev-parse', 'HEAD') or None) if pr else None
+        return (PrimaryRepo(pr[0]).head() or None) if pr else None
     except Exception:                                  # noqa: BLE001
         return None
 
@@ -525,15 +346,14 @@ def fetch(ctx):
         if pr is None:
             return False
         repo = PrimaryRepo(pr[0])
-        url = repo.text('remote', 'get-url', '--push', 'origin')
+        url = repo.push_url()
         return bool(url) and _fetch(repo, url, interactive=False).ok
     except Exception:                                  # noqa: BLE001
         return False
 
 
 def _fetch(repo, url, interactive):
-    return repo.git('fetch', '--quiet', '--prune', url, '+refs/heads/*:refs/remotes/origin/*',
-                    env=repo.network_env(interactive))
+    return repo.fetch(url, interactive)
 
 
 def glyphs(st):
@@ -831,9 +651,6 @@ def explain_git_failure(text, *, name, root, source):
     return words.format(**facts)
 
 
-def _err(r, most=160):
-    '''What a failed git run said, trimmed for a one-line note.'''
-    return ((r.stderr or r.stdout or '') if r is not None else '').strip()[:most]
 
 
 def _intact(name, root, branch):
@@ -869,7 +686,7 @@ def push(ctx, ui=None):
     decls, decl, name, root = found
     if getattr(ctx.runner, 'pretend', False):
         return True, _pretend_preview(name, root, decl['source'])
-    if not (root / '.git').exists():
+    if not Git.holds(root):
         return False, [f'{name} isn\'t synced here yet — `configsys plugin sync` first.'
                        if not root.exists() else f'{name} ({root}) isn\'t a git repository.']
     return _PushSession(ctx, ui or PushUI(), decls, decl, name, root).run()
@@ -904,7 +721,7 @@ class _PushSession:
         return ok, self.lines + list(more)
 
     def remote(self):
-        self.url = self.repo.text('remote', 'get-url', '--push', 'origin')
+        self.url = self.repo.push_url()
         if not self.url:
             name = self.name
             return False, [f'{name} has no remote to push to yet. Create an empty repository for it (on '
@@ -1001,7 +818,7 @@ class _PushSession:
         self.upstream = f'origin/{self.branch}'
         self.first = not self.repo.has_ref(self.upstream)
         if self.first:                                 # an empty remote: this is the first push
-            self.ahead, self.behind = int(self.repo.text('rev-list', '--count', 'HEAD') or 0), 0
+            self.ahead, self.behind = self.repo.count('HEAD'), 0
         else:
             self.ahead, self.behind = self.repo.ahead_behind(self.upstream)
         if not self.ahead:
@@ -1164,7 +981,7 @@ def history(ctx, n=10):
     synced primary on a branch). Local only — "pushed" is as of the last fetch.'''
     try:
         found = _primary(ctx)
-        if found is None or not (found[3] / '.git').exists():
+        if found is None or not Git.holds(found[3]):
             return None
         name, repo = found[2], PrimaryRepo(found[3])
         branch = repo.branch()
@@ -1321,7 +1138,7 @@ def _pretend_preview(name, root, source):
     '''What `plugin push` would send, as of the last fetch — read-only (no fetch, no commit): its
     commits, then each file with what it changes in words (the ↑ section `plugin diff` shows).'''
     tag = '[pretend]'
-    if not (root / '.git').exists():
+    if not Git.holds(root):
         return [f'{tag} {name} isn\'t synced here — nothing would be pushed']
     repo = PrimaryRepo(root)
     branch = repo.branch()

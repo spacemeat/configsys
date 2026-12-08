@@ -62,7 +62,7 @@
         }
         primary: {
             title: "Primary plugin: commits, push, merge"
-            files: [ "configsys/primarygit.py"  "configsys/humerge.py" ]
+            files: [ "configsys/primarygit.py"  "configsys/humerge.py"  "configsys/vcs/*.py" ]
             context: [ "docs/plugins.md"  "docs/done/primary-push-plan.md"  "configsys/plugins.py" ]
             focus: [
                 "never lose the user's work: stop = nothing pushed and work intact; every abort path restores the tree; hand edits are never committed without consent"

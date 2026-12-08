@@ -810,7 +810,8 @@ humon text surgery both share with `plugins.set_section` and troveio (the commen
 scanner with humon's three quote styles and no escapes, scalar quoting, the one-line emitter) is
 `configsys/hutext.py`, and nowhere else.
 
-- **Every git call goes through `primarygit.PrimaryRepo`**: argv lists, bytes in and `os.fsdecode`
+- **Every git call goes through the git backend, `vcs.git.Git`** (`primarygit.PrimaryRepo` is its
+  old name; plugin syncs use its runner-driven half, `vcs.git.GitSync`): argv lists, bytes in and `os.fsdecode`
   out, literal pathspecs NUL-separated on stdin (never on the command line), git's repo-locating
   variables (`GIT_DIR` and kin) scrubbed, and for fetch/push a non-interactive environment that
   keeps your ssh command and only adds `BatchMode`.

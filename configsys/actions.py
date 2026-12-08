@@ -2138,7 +2138,7 @@ def plugin_review(ctx, decl, row, remote, *, fetch=True):
     pdir = Path(ctx.paths.plugins_dir) / plugins.dir_name(decl['source'])
     locked = bool(row.get('locked'))
     if kind == 'primary':
-        if (pdir / '.git').exists() and primarygit.PrimaryRepo(pdir).branch():
+        if primarygit.Git.holds(pdir) and primarygit.PrimaryRepo(pdir).branch():
             stale = fetch and not getattr(ctx.runner, 'pretend', False) and not primarygit.fetch(ctx)
             return review.primary(pdir, locked=locked, stale=stale)
         if not remote:                               # pinned to a tag: like any synced plugin

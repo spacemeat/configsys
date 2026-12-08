@@ -15,7 +15,6 @@ already clean.
 
 import platform
 import re
-import subprocess
 import time
 
 from . import osdetect, plugins
@@ -149,17 +148,9 @@ def scrub(text, home=None, secrets=()):
 # -- collection -----------------------------------------------------------
 
 def _git_rev(repo):
-    try:
-        out = subprocess.run(['git', '-C', str(repo), 'describe', '--tags', '--always', '--dirty'],
-                             capture_output=True, text=True, timeout=5)
-        rev = out.stdout.strip()
-        if rev:
-            return rev
-        head = subprocess.run(['git', '-C', str(repo), 'rev-parse', '--short', 'HEAD'],
-                              capture_output=True, text=True, timeout=5)
-        return head.stdout.strip() or 'unknown'
-    except Exception:                                     # noqa: BLE001
-        return 'unknown'
+    '''configsys's own revision (it is always a git checkout).'''
+    from .vcs.git import Git
+    return Git.describe(repo)
 
 
 def _os_pretty():

@@ -20,12 +20,13 @@ See docs/plugins.md.
 import hashlib
 import os
 import re
-import shlex
 from pathlib import Path
 
 import humon
 
 from . import layers, primarygit, splashes, versions
+from .vcs import git as _gitvcs
+from .vcs.git import Git, GitSync
 from .driver import Driver
 from .drivers import register_driver
 from .errors import ConfigError
@@ -217,32 +218,9 @@ def clone_url(source):
     return source_url(source)
 
 
-# The hosts a CONFIGSYS_GIT_TOKEN is sent to (the github: / gitlab: shorthands' https URLs), and the
-# Basic-auth user each takes a token under.
-_TOKEN_HOSTS = (('https://github.com/', 'x-access-token'), ('https://gitlab.com/', 'oauth2'))
-
-
-def _token_git_config(env):
-    '''GIT_CONFIG_COUNT / _KEY_n / _VALUE_n entries giving git an `http.<host>.extraheader` with the
-    CONFIGSYS_GIT_TOKEN for each _TOKEN_HOSTS host — so a private github: / gitlab: plugin fetches
-    non-interactively while the token stays out of every URL, the command log and .git/config.
-    Appended after any GIT_CONFIG_* entries `env` already carries. {} without a token.'''
-    import base64
-    token = env.get('CONFIGSYS_GIT_TOKEN')
-    if not token:
-        return {}
-    try:
-        n = int(env.get('GIT_CONFIG_COUNT') or 0)
-    except ValueError:
-        n = 0
-    out = {}
-    for host, user in _TOKEN_HOSTS:
-        cred = base64.b64encode(f'{user}:{token}'.encode()).decode()
-        out[f'GIT_CONFIG_KEY_{n}'] = f'http.{host}.extraheader'
-        out[f'GIT_CONFIG_VALUE_{n}'] = f'Authorization: Basic {cred}'
-        n += 1
-    out['GIT_CONFIG_COUNT'] = str(n)
-    return out
+# CONFIGSYS_GIT_TOKEN as an http extraheader for the github: / gitlab: hosts (vcs/git.py)
+_TOKEN_HOSTS = _gitvcs.TOKEN_HOSTS
+_token_git_config = _gitvcs.token_config
 
 
 def ssh_url(source):
@@ -266,12 +244,10 @@ def _set_push_remote(runner, dest, source, *, only_if_unset=False):
     ssh = ssh_url(source)
     if not ssh:
         return
-    dq = shlex.quote(str(dest))
-    if only_if_unset:
-        cur = runner.run(f'git -C {dq} config --get remote.origin.pushurl', capture=True)
-        if cur is not None and cur.ok and cur.stdout.strip():
-            return                               # user configured a push url — leave it alone
-    runner.run(f'git -C {dq} remote set-url --push origin {shlex.quote(ssh)}', capture=True)
+    sync = GitSync(dest, runner)
+    if only_if_unset and sync.push_url():
+        return                                   # user configured a push url — leave it alone
+    sync.set_push_url(ssh)
 
 
 _SCHEME_RE = re.compile(r'^[a-zA-Z][a-zA-Z0-9+.\-]*:(?!//)')   # `github:`, `tarball:` — NOT `https://`
@@ -410,7 +386,7 @@ def checksum_ok(plugins_dir, decl):
 # Names/suffixes excluded from the content hash: VCS metadata and Python bytecode caches (the
 # latter is written *by* importing the plugin, so hashing it would invalidate the plugin's own
 # trust on the next run).
-_HASH_SKIP_DIRS = {'.git', '__pycache__'}
+_HASH_SKIP_DIRS = {'__pycache__', *Git.markers}   # a VCS's own metadata is no plugin content
 
 
 def plugin_identity(plugin_dir):
@@ -672,16 +648,16 @@ _SIGNED_CACHE = {}                                    # (dir, HEAD oid) -> bool
 
 
 def _head_signed(pdir):
-    '''True if the checkout's HEAD commit carries a good signature (git `%G?` = G). Through
-    primarygit.PrimaryRepo, so git's repo-locating env vars can't point it at another repo.'''
+    '''True if the checkout's HEAD commit carries a good signature (git `%G?` = G). Through the git
+    backend, so git's repo-locating env vars can't point it at another repo.'''
     try:
-        repo = primarygit.PrimaryRepo(pdir)
-        head = repo.text('rev-parse', 'HEAD')
+        repo = Git(pdir)
+        head = repo.head()
         if not head:
             return False
         key = (str(pdir), head)
         if key not in _SIGNED_CACHE:
-            _SIGNED_CACHE[key] = repo.text('log', '-1', '--format=%G?', head) == 'G'
+            _SIGNED_CACHE[key] = repo.signature(head) == 'G'
         return _SIGNED_CACHE[key]
     except Exception:                                # noqa: BLE001 — unreadable: not signed
         return False
@@ -1611,107 +1587,25 @@ def load_code(plugins_dir, trust_file, decls, register, conflicts=None, *, prima
     return loaded, skipped
 
 
-def _git_checkout(runner, dq, ref, *, follow_default=False):
-    '''Put the checkout at `ref` as it is on the remote now, so a re-sync advances. Returns an outcome:
-    'ok' | 'failed' | 'kept' (local edits stood in the way — left exactly as they were) |
-    'diverged' (a branch with commits both here and on the remote — not updated) | 'ahead' (a branch
-    with local commits the remote doesn't have yet; otherwise up to date).
-
-    A BRANCH ref stays ON its local branch (ATTACHED HEAD) and fast-forwards to `origin/<ref>`. This
-    keeps a plugin you author in place (your primary) on a real, pushable branch — so edits + commits
-    land on the branch, never on a detached HEAD whose commits git will eventually gc — and, being
-    ff-only, a re-sync never discards commits. A TAG or commit ref DETACHES (it is immutable — you
-    cannot be "on" it), except over commits made on that detached HEAD that no branch or tag holds:
-    moving off would strand them, so it is 'kept' (the review says a sync stops rather than move past
-    local work); NO ref -> the remote's default branch (`origin/HEAD`), detached — or, with
-    `follow_default` (a primary plugin), that branch ATTACHED, like a branch ref. Nothing is ever
-    forced: a checkout that would overwrite uncommitted edits (or untracked files) is refused by git,
-    reported 'kept', and the edits survive. A pretended/absent run counts as 'ok'.'''
-    def _has(rev):
-        r = runner.run(f'git -C {dq} rev-parse --verify --quiet {shlex.quote(rev)}', capture=True)
-        return r is not None and r.ok and not r.pretended
-
-    def _blocked(res):
-        out = f'{getattr(res, "stdout", "") or ""}{getattr(res, "stderr", "") or ""}'
-        return 'would be overwritten' in out or 'Please commit your changes' in out
-
-    if _option_shaped(ref):
-        return 'failed'                          # never handed to `git checkout` as an option
-    if not ref and follow_default and _has('origin/HEAD'):
-        head = runner.run(f'git -C {dq} rev-parse --abbrev-ref origin/HEAD', capture=True)
-        branch = (head.stdout or '').strip().split('/', 1)[-1] if head is not None and head.ok else ''
-        ref = branch if branch and branch != 'HEAD' else None
-    if ref and _has(f'origin/{ref}'):            # a BRANCH: stay attached, fast-forward
-        rq = shlex.quote(ref)
-        if _orphan_commits(runner, dq):
-            return 'kept'                        # commits on a detached HEAD no ref holds: don't strand them
-        co = runner.run(f'git -C {dq} checkout --quiet {rq}', capture=True)   # DWIM creates+tracks
-        if co is not None and not co.ok and not _blocked(co):   # older git / edge: create it tracking
-            co = runner.run(f'git -C {dq} checkout --quiet -B {rq} --track origin/{rq}', capture=True)
-        if co is not None and not co.ok:
-            return 'kept' if _blocked(co) else 'failed'
-        runner.run(f'git -C {dq} merge --ff-only --quiet origin/{rq}', capture=True)   # no-op if ahead
-        ahead, behind = _ahead_behind(runner, dq, f'origin/{ref}')
-        if behind:
-            return 'diverged' if ahead else 'kept'   # couldn't fast-forward: commits, or edits, here
-        return 'ahead' if ahead else 'ok'
-    target = ref if ref else ('origin/HEAD' if _has('origin/HEAD') else None)
-    if target is None:
-        return 'ok'                              # no ref and no known default branch: leave as-is
-    if _orphan_commits(runner, dq):
-        return 'kept'                            # commits made here on a detached HEAD: moving off strands them
-    co = runner.run(f'git -C {dq} checkout --quiet --detach {shlex.quote(target)}', capture=True)
-    if co is None or co.ok:
-        return 'ok'
-    return 'kept' if _blocked(co) else 'failed'
+def _git_checkout(runner, dest, ref, *, follow_default=False):
+    '''Put the checkout at `ref` as it is on the remote now (GitSync.checkout: a branch attached and
+    fast-forwarded, a tag/commit detached, local work never overwritten). Returns 'ok' | 'failed' |
+    'kept' | 'diverged' | 'ahead'.'''
+    return GitSync(dest, runner).checkout(ref, follow_default=follow_default)
 
 
-def _option_shaped(ref):
-    '''True for a ref git would read as an OPTION (`--orphan=x`, `-f`). _decl drops such refs from a
-    declaration already; this guards every checkout that takes one too, since `git checkout` (2.34)
-    has no `--end-of-options` and a bare `--` would turn the ref into a pathspec. No real branch or
-    tag starts with `-` (git check-ref-format refuses one).'''
-    return isinstance(ref, str) and ref.startswith('-')
-
-
-def _orphan_commits(runner, dq):
-    '''True when HEAD is detached on a commit no branch or tag contains — switching away would strand
-    it (recoverable only through the reflog).'''
-    sym = runner.run(f'git -C {dq} symbolic-ref -q HEAD', capture=True)
-    if sym is None or sym.ok or getattr(sym, 'pretended', False):
-        return False                             # on a branch (or not a real run)
-    refs = runner.run(f'git -C {dq} for-each-ref --count=1 --contains HEAD', capture=True)
-    return refs is not None and refs.ok and not (refs.stdout or '').strip()
-
-
-def _ahead_behind(runner, dq, upstream):
-    '''(commits on HEAD not on `upstream`, commits on `upstream` not on HEAD); (0, 0) if unknown.'''
-    r = runner.run(f'git -C {dq} rev-list --left-right --count HEAD...{shlex.quote(upstream)}',
-                   capture=True)
-    try:
-        a, b = (r.stdout or '').split()
-        return int(a), int(b)
-    except (AttributeError, ValueError):
-        return 0, 0
+_option_shaped = _gitvcs.option_shaped   # a ref git would read as an option (`--orphan=x`)
 
 
 def default_branch(runner, dest):
     '''The synced clone's remote default branch (`origin/HEAD` -> `main`), or None.'''
-    r = runner.run(f'git -C {shlex.quote(str(dest))} rev-parse --abbrev-ref origin/HEAD', capture=True)
-    if r is None or not r.ok or getattr(r, 'pretended', False):
-        return None
-    branch = (r.stdout or '').strip().split('/', 1)[-1]
-    return branch if branch and branch != 'HEAD' else None
+    return GitSync(dest, runner).default_branch()
 
 
 def follows_branch(runner, dest, ref):
     '''True when a plugin declared at `ref` follows a branch (no ref = its default branch), False for
     a tag or commit pin. Read from the synced clone's remote-tracking refs.'''
-    if not ref:
-        return True
-    r = runner.run(f'git -C {shlex.quote(str(dest))} rev-parse --verify --quiet '
-                   f'{shlex.quote("refs/remotes/origin/" + ref)}', capture=True)
-    return r is not None and r.ok and not getattr(r, 'pretended', False)
+    return GitSync(dest, runner).follows_branch(ref)
 
 
 _SYNC_OUTCOME = {'ok': None, 'failed': 'failed', 'kept': 'kept', 'diverged': 'diverged', 'ahead': 'ahead',
@@ -1768,16 +1662,7 @@ def ensure_branch(runner, dest):
     already on a branch. When detached (a tag/commit sync left it so), reattach to the tracking/default
     branch — `origin/HEAD` (usually `main`). Returns the branch name, or None if it can't reattach
     (e.g. no origin/HEAD; the caller should then warn). Best-effort; safe under --pretend.'''
-    dq = shlex.quote(str(dest))
-    cur = runner.run(f'git -C {dq} symbolic-ref --short -q HEAD', capture=True)
-    if cur is not None and cur.ok and cur.stdout.strip():
-        return cur.stdout.strip()                # already on a branch
-    head = runner.run(f'git -C {dq} rev-parse --abbrev-ref origin/HEAD', capture=True)
-    branch = head.stdout.strip().split('/', 1)[-1] if (head is not None and head.ok) else ''
-    if not branch or branch == 'HEAD' or _option_shaped(branch):
-        return None
-    co = runner.run(f'git -C {dq} checkout --quiet {shlex.quote(branch)}', capture=True)
-    return branch if (co is None or co.ok) else None
+    return GitSync(dest, runner).ensure_branch()
 
 
 def _local_source_path(source):
@@ -1866,50 +1751,25 @@ def source_hint(source):
     if lp is not None:
         if not lp.exists():
             return f'({lp} does not exist)'
-        if not (lp / '.git').exists():
+        if not Git.holds(lp):
             return f'({lp} is not a git repository — `git init` it and commit your .hu files first)'
         return f'(is the ref committed in {lp}?)'
     return ('(private repo? use ssh git@host:owner/repo.git, a token via '
             'CONFIGSYS_GIT_TOKEN, or a configured git credential helper)')
 
 
-def _noninteractive_git_env():
-    '''Env for plugin git fetches so they NEVER block on a credential prompt: an unreachable,
-    nonexistent, or private repo must fail fast (sync -> 'failed') instead of hanging the CLI/TUI
-    on `Username for 'https://github.com':`. GIT_TERMINAL_PROMPT=0 kills git's own terminal prompt;
-    GCM_INTERACTIVE=never stops git-credential-manager from popping one. A configured credential
-    helper still answers non-interactively, so a properly set-up private repo (ssh, a token via
-    CONFIGSYS_GIT_TOKEN — sent as a header, _token_git_config — or a helper with stored creds) keeps
-    working.'''
-    env = {**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never'}
-    return {**env, **_token_git_config(env)}
+_noninteractive_git_env = _gitvcs.noninteractive_env   # sync fetches never prompt (vcs/git.py)
 
 
-def _sync_target(runner, dq, ref, follow_default):
+def _sync_target(runner, dest, ref, follow_default):
     '''The commit a sync would move the checkout to (mirrors _git_checkout's choice), or None.'''
-    def _has(rev):
-        r = runner.run(f'git -C {dq} rev-parse --verify --quiet {shlex.quote(rev)}', capture=True)
-        return r is not None and r.ok and not r.pretended
-    if not ref and follow_default and _has('origin/HEAD'):
-        return 'origin/HEAD'
-    if ref and _has(f'origin/{ref}'):
-        return f'origin/{ref}'
-    if ref:
-        return ref
-    return 'origin/HEAD' if _has('origin/HEAD') else None
+    return GitSync(dest, runner).sync_target(ref, follow_default)
 
 
-def unsigned_commits(runner, dq, since, target):
+def unsigned_commits(runner, dest, since, target):
     '''["<hash> <subject>"] for the commits `since..target` (just `target` when `since` is None) that
-    lack a good signature from a key git trusts here (`%G?` other than G — unsigned, bad, expired,
-    revoked, or from a key you don't have). [] under --pretend.'''
-    span = f'{shlex.quote(since)}..{shlex.quote(target)}' if since else f'-1 {shlex.quote(target)}'
-    r = runner.run(f'git -C {dq} log --format="%G? %h %s" {span}', capture=True)
-    if r is None or getattr(r, 'pretended', False):
-        return []
-    if not r.ok:
-        return ['(could not read the commits to check their signatures)']
-    return [ln[2:] for ln in (r.stdout or '').splitlines() if ln.strip() and not ln.startswith('G ')]
+    lack a good signature from a key git trusts here. [] under --pretend.'''
+    return GitSync(dest, runner).unsigned_commits(since, target)
 
 
 def _git_transport(runner, dest, source, ref, *, follow_default=False, verify=False):
@@ -1924,27 +1784,27 @@ def _git_transport(runner, dest, source, ref, *, follow_default=False, verify=Fa
     'local'/'cloned'/'updated'/'failed'/'unsigned', or (see _git_checkout) 'kept'/'diverged'/'ahead'.'''
     if is_local_authored(source, dest):
         return 'local'
-    dq = shlex.quote(str(dest))
+    sync = GitSync(dest, runner)
     genv = _noninteractive_git_env()
     if dest.exists():
-        runner.run(f'git -C {dq} fetch --force --tags --quiet', capture=False, env=genv)   # --force: re-pointed tags; non-fatal (offline -> checkout from local refs)
+        sync.update(env=genv)                         # non-fatal (offline -> checkout from local refs)
         _set_push_remote(runner, dest, source, only_if_unset=True)   # keep ssh push url, don't clobber a manual one
-        target = _sync_target(runner, dq, ref, follow_default) if verify else None
-        if target and unsigned_commits(runner, dq, 'HEAD', target):
+        target = sync.sync_target(ref, follow_default) if verify else None
+        if target and sync.unsigned_commits('HEAD', target):
             return 'unsigned'                             # nothing moves: the old, checked state stays
-        return _SYNC_OUTCOME[_git_checkout(runner, dq, ref, follow_default=follow_default)] or 'updated'
+        return _SYNC_OUTCOME[sync.checkout(ref, follow_default=follow_default)] or 'updated'
     if not getattr(runner, 'pretend', False):         # a dry run creates nothing
         dest.parent.mkdir(parents=True, exist_ok=True)
-    r = runner.run(f'git clone --quiet -- {shlex.quote(clone_url(source))} {dq}', capture=False, env=genv)
+    r = sync.clone(clone_url(source), env=genv)
     if r is not None and not r.ok:
         return 'failed'
     _set_push_remote(runner, dest, source)          # push via ssh keys; fetch stays https
-    target = _sync_target(runner, dq, ref, follow_default) if verify else None
-    if target and unsigned_commits(runner, dq, None, target):
+    target = sync.sync_target(ref, follow_default) if verify else None
+    if target and sync.unsigned_commits(None, target):
         import shutil
         shutil.rmtree(dest, ignore_errors=True)          # the clone made just now — never loaded
         return 'unsigned'
-    return _SYNC_OUTCOME[_git_checkout(runner, dq, ref, follow_default=follow_default)] or 'cloned'
+    return _SYNC_OUTCOME[sync.checkout(ref, follow_default=follow_default)] or 'cloned'
 
 
 _SEMVER_TAG = re.compile(r'^v?\d+(?:\.\d+)*$')   # stable only: v1.2.3 / 1.2 — no -rc/-beta suffixes
@@ -1961,23 +1821,15 @@ def latest_ref(runner, source):
     (ref, kind) with kind 'tag'|'branch', or (None, None) if the remote can't be read or offers
     neither. Non-interactive, so a bad/private/offline source fails fast instead of prompting.'''
     url = clone_url(source)
-    dq = shlex.quote(url)
     genv = _noninteractive_git_env()
-    tags = runner.run(f'git ls-remote --tags --refs -- {dq}', capture=True, env=genv)
-    if tags is not None and tags.ok and tags.stdout:
-        vers = [ref for line in tags.stdout.splitlines()
-                if 'refs/tags/' in line
-                for ref in [line.rsplit('refs/tags/', 1)[-1].strip()]
-                if _SEMVER_TAG.match(ref)]
-        if vers:
-            return max(vers, key=_version_key), 'tag'
-    heads = runner.run(f'git ls-remote --heads -- {dq}', capture=True, env=genv)
-    if heads is not None and heads.ok and heads.stdout:
-        names = {line.rsplit('refs/heads/', 1)[-1].strip() for line in heads.stdout.splitlines()
-                 if 'refs/heads/' in line}
-        for branch in ('main', 'master'):
-            if branch in names:
-                return branch, 'branch'
+    sync = GitSync('.', runner)                       # a remote read: no checkout involved
+    vers = [ref for ref in (sync.remote_tags(url, env=genv) or ()) if _SEMVER_TAG.match(ref)]
+    if vers:
+        return max(vers, key=_version_key), 'tag'
+    names = sync.remote_branches(url, env=genv) or set()
+    for branch in ('main', 'master'):
+        if branch in names:
+            return branch, 'branch'
     return None, None
 
 
@@ -2019,17 +1871,14 @@ def fetch_ref(runner, plugins_dir, decl, target_ref):
         return None, 'no upstream ref to compare against'
     if getattr(runner, 'pretend', False):
         return None, f'[pretend] would fetch {target_ref} to review it'
-    genv = _noninteractive_git_env()
-    cq, dq, rq = shlex.quote(str(pdir)), shlex.quote(clone_url(decl['source'])), shlex.quote(target_ref)
-    fetched = runner.run(f'git -C {cq} fetch --quiet -- {dq} {rq}', capture=True, env=genv)
-    if fetched is None or not fetched.ok:
+    sha = GitSync(pdir, runner).fetch_rev(clone_url(decl['source']), target_ref,
+                                          env=_noninteractive_git_env())
+    if sha is None:
         return None, f'could not fetch {target_ref} (unreachable or private?)'
-    c = runner.run(f'git -C {cq} rev-parse --verify --quiet "FETCH_HEAD^{{commit}}"', capture=True, env=genv)
-    sha = (c.stdout or '').strip() if c is not None and c.ok else ''
-    return (sha, None) if sha else (None, f'could not read {target_ref} after fetching it')
+    return sha, None
 
 
-_EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'   # git's well-known empty tree
+_EMPTY_TREE = _gitvcs.EMPTY_TREE   # git's well-known empty tree
 
 
 def review_fetch(runner, review_dir, decl, base_ref, target_ref):
@@ -2047,26 +1896,16 @@ def review_fetch(runner, review_dir, decl, base_ref, target_ref):
         return None, None, None, f'[pretend] would fetch {target_ref} into the review cache'
     repo = Path(review_dir) / (dir_name(decl['source']) + '.git')
     genv = _noninteractive_git_env()
-    rq, uq = shlex.quote(str(repo)), shlex.quote(clone_url(decl['source']))
+    cache, url = GitSync(repo, runner), clone_url(decl['source'])
     if not (repo / 'HEAD').exists():
         repo.parent.mkdir(parents=True, exist_ok=True)
-        r = runner.run(f'git init --quiet --bare --template= {rq}', capture=True, env=genv)
+        r = cache.init_bare(env=genv)
         if r is None or not r.ok:
             return None, None, None, 'could not create the review cache'
-
-    def fetch(ref):
-        f = runner.run(f'git -C {rq} fetch --quiet --no-tags --force -- {uq} {shlex.quote(ref)}',
-                       capture=True, env=genv)
-        if f is None or not f.ok:
-            return None
-        c = runner.run(f'git -C {rq} rev-parse --verify --quiet "FETCH_HEAD^{{commit}}"',
-                       capture=True, env=genv)
-        return (c.stdout or '').strip() if c is not None and c.ok else None
-
-    target = fetch(target_ref)
+    target = cache.fetch_rev(url, target_ref, env=genv, cache=True)
     if not target:
         return None, None, None, f'could not fetch {target_ref} (unreachable or private?)'
-    base = fetch(base_ref) if base_ref else _EMPTY_TREE
+    base = cache.fetch_rev(url, base_ref, env=genv, cache=True) if base_ref else _EMPTY_TREE
     if not base:
         return None, None, None, f'could not fetch {base_ref} (unreachable or private?)'
     return repo, base, target, None

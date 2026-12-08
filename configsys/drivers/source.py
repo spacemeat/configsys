@@ -64,6 +64,7 @@ import shlex
 from ..driver import Driver
 from ..privilege import fill_sudo, names_sudo
 from ..runner import Result
+from ..vcs.git import GitSync
 
 MARKER_PREFIX = Driver.MARKER_PREFIX
 
@@ -181,36 +182,11 @@ class Source(Driver):
             # failed build patched a file) is refused unless --force, which discards them.
             refq = shlex.quote(ref)
             repoq = shlex.quote(repo)
-            mine = shlex.quote(f'{MARKER_PREFIX}*')
-            dirty = (f'[ -z "$(git -C {srcq} status --porcelain --untracked-files=normal -- . '
-                     f'\":(exclude){MARKER_PREFIX}*\")" ]')
-            # B14: a branch follows the REMOTE. B = the branch to track: the remote's default branch
-            # for HEAD (configsys-made) or your current branch (adopted), else the `ref:` itself when
-            # origin has such a branch; empty = a tag/sha, checked out as-is.
-            if ref == 'HEAD':
-                pick_mine = (f'B="$(git -C {srcq} symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null '
-                             f'|| {{ git -C {srcq} remote set-head origin -a >/dev/null 2>&1 && '
-                             f'git -C {srcq} symbolic-ref --short refs/remotes/origin/HEAD; }})"; B="${{B#origin/}}"; ')
-                pick_adopted = f'B="$(git -C {srcq} symbolic-ref --short HEAD 2>/dev/null)"; '
-            else:
-                pick_mine = pick_adopted = f'B={refq}; '
-            on_remote = f'[ -n "$B" ] && git -C {srcq} show-ref --verify --quiet "refs/remotes/origin/$B"'
-            pristine = (f'{pick_mine}if {on_remote}; then git -C {srcq} checkout -f -B "$B" "origin/$B"; '
-                        f'else git -C {srcq} checkout -f {refq}; fi && '   # -f resets tracked files (a build may patch one)
-                        f'git -C {srcq} clean -xfd -e {mine}')
-            adopted_co = (f'{pick_adopted}if {on_remote}; then git -C {srcq} checkout "$B" && '
-                          f'git -C {srcq} merge --ff-only "origin/$B"; '
-                          f'elif [ {refq} != HEAD ]; then git -C {srcq} checkout {refq}; fi')
-            guard = ('' if force else
-                     f'{{ {dirty} || {{ echo "configsys: {src} has local changes — commit or stash '
-                     f'them, or \\`install --force\\` to discard them" >&2; exit 4; }}; }} && ')
-            acquire = (f'{claim}{{ [ -d {srcq}/.git ] || {{ git clone {repoq} {srcq} && '
-                       f'touch {clq}; }}; }} && '
-                       # a changed `repo:` re-points a tree configsys made (never your adopted one)
-                       f'{{ [ -e {adq} ] || git -C {srcq} remote set-url origin {repoq}; }} && '
-                       f'git -C {srcq} fetch --tags --force && '
-                       f'if [ -e {adq} ]; then {adopted_co}; '
-                       f'else {guard}{pristine}; fi')
+            acquire = GitSync.sh_source_acquire(
+                srcq, repoq, refq, ref, claim=claim, cloned=clq, adopted=adq,
+                mine=shlex.quote(f'{MARKER_PREFIX}*'), exclude=f'{MARKER_PREFIX}*', force=force,
+                guard_msg=(f'echo "configsys: {src} has local changes — commit or stash them, or '
+                           f'\\`install --force\\` to discard them" >&2'))
             stamp = version or ref
         else:                                       # archive acquisition: download + extract
             # the version of the archive actually fetched (an asset glob's release may differ from
@@ -279,8 +255,7 @@ class Source(Driver):
         # only touch a tree we manage (our marker present); DELETE it only when configsys created it,
         # it is a safe path, and it holds no local changes — else it stays, and we say so (A9)
         unsafe = self.unsafe_dir_reason(src)
-        clean = (f'{{ [ ! -d {srcq}/.git ] || [ -z "$(git -C {srcq} status --porcelain '
-                 f'--untracked-files=normal -- . \":(exclude){MARKER_PREFIX}*\")" ]; }}')
+        clean = GitSync.sh_checkout_clean(srcq, f'{MARKER_PREFIX}*')
         drop = ('false' if unsafe else f'[ -e {cloned} ] && {clean}')
         cmd = (f'if [ -f {shlex.quote(str(self._marker(rc)))} ]; then {pre}'
                f'if {drop}; then rm -rf {srcq}; else rm -f {shlex.quote(str(self._marker(rc)))}; '

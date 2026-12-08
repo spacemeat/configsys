@@ -21,11 +21,8 @@ def _fmt_conflict(kind, name, dirs):
 def _git_init_commit(ctx, d, msg):
     '''git init + add + commit in `d` (via the runner, so --pretend prints). Non-fatal: a failed
     commit (e.g. no git identity configured) leaves the repo + files in place — reported.'''
-    import shlex
-    dq = shlex.quote(str(d))
-    ctx.runner.run(f'git -C {dq} init -q -b main', capture=False)
-    ctx.runner.run(f'git -C {dq} add -A', capture=False)
-    r = ctx.runner.run(f'git -C {dq} commit -q -m {shlex.quote(msg)}', capture=False)
+    from ..vcs.git import GitSync
+    r = GitSync(d, ctx.runner).init_commit(msg)
     if r is not None and not r.ok:
         print('  note: git commit skipped — set git user.name/email, then commit in the plugin dir')
 
@@ -273,9 +270,9 @@ def _retarget_clone(ctx, old_dir, new_source):
     `origin` to the new clone URL via the runner. Leaves the dir alone when the new source isn't
     git-transported, is the clone itself (locally authored), or syncs into a different dir.'''
     from .. import plugins
-    import shlex
+    from ..vcs.git import Git, GitSync
     pdir = ctx.paths.plugins_dir / old_dir
-    if not (pdir / '.git').exists():
+    if not Git.holds(pdir):
         return
     if plugins.dir_name(new_source) != old_dir:
         print(f'configsys: note — {new_source} syncs into {plugins.dir_name(new_source)}/; the old '
@@ -285,9 +282,7 @@ def _retarget_clone(ctx, old_dir, new_source):
         return                                         # a registered transport materializes it
     if plugins.is_local_authored(new_source, pdir):
         return                                         # the source IS this dir — nothing to fetch
-    dq, uq = shlex.quote(str(pdir)), shlex.quote(plugins.clone_url(new_source))
-    r = ctx.runner.run(f'git -C {dq} remote set-url origin {uq} 2>/dev/null || '
-                       f'git -C {dq} remote add origin {uq}', capture=True)
+    r = GitSync(pdir, ctx.runner).set_origin(plugins.clone_url(new_source))
     if r is not None and not r.ok:
         print(f'configsys: warning — could not point {pdir} at the new source; sync may still fetch '
               f'the old remote (fix: git -C {pdir} remote set-url origin {plugins.source_url(new_source)})',
@@ -317,7 +312,7 @@ def cmd_plugin_diff(ctx, args, eff):
         return 1
     row = plugins.status(ctx.paths.plugins_dir, [target], lock_file=ctx.paths.plugin_lock_file)[0]
     pdir = ctx.paths.plugins_dir / plugins.dir_name(target['source'])
-    on_branch = bool(row.get('primary') and (pdir / '.git').exists() and primarygit.PrimaryRepo(pdir).branch())
+    on_branch = bool(row.get('primary') and primarygit.Git.holds(pdir) and primarygit.PrimaryRepo(pdir).branch())
     remote = args.to
     if not remote and not on_branch:                   # (a primary on its branch is compared with it)
         remote, _kind = plugins.latest_ref(ctx.runner, target['source'])
