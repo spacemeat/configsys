@@ -41,6 +41,11 @@ _ROWS = [
     Setting('driver-preference', 'list', 'uniform', routing=True, layout=True, getter='driver_preference',
             desc=('Order ties between equally-valid install methods break in (unlisted drivers follow, in'
                  ' the default order).')),
+    Setting('vcs-preference', 'list', 'uniform', getter='vcs_preference',
+            desc=('Version-control systems in the order configsys prefers them (default: git jj hg '
+                  'fossil svn p4 cvs): which one drives a checkout that holds two (a jj repo with a '
+                  '.git), and which one clones a plugin source that names none. Only systems configsys '
+                  'can drive are picked this way.')),
     Setting('disabled-drivers', 'list', 'machine', routing=True, layout=True, getter='disabled_drivers',
             desc=('Install methods (via names) to turn OFF on this machine — their bindings stop '
                  'matching, like a false when:, so a soft suggests is skipped (a hard requires errors). '

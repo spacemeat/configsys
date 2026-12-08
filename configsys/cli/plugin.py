@@ -253,15 +253,52 @@ def cmd_plugin_set_source(ctx, args, decls):
         print(f'configsys: no plugin named "{args.name}" in your config')
         return 1
     new_source = plugins.abs_local_source(args.source)   # a local path -> absolute (stable decl)
+    new_vcs = getattr(args, 'vcs', None)
+    if _crosses_vcs(ctx, args.name, match[0], new_source, new_vcs):
+        return _set_source_across_vcs(ctx, match[0], new_source, new_vcs)
     if ctx.runner.pretend:
         print(f'configsys: [pretend] would set {args.name} source -> {new_source}')
         return 0
     for d in match:
         d['source'] = new_source
+        if new_vcs:
+            d['vcs'] = new_vcs
     plugins.set_declared(ctx.paths.user_config_file, decls)
     print(f'configsys: {args.name} source -> {new_source}  (run `configsys plugin sync` to fetch)')
     _retarget_clone(ctx, args.name, new_source)
     return 0
+
+
+def _crosses_vcs(ctx, name, decl, new_source, new_vcs):
+    '''Does the new source use another version-control system than the synced copy of `name`?'''
+    from .. import actions, plugins, vcs
+    pdir = ctx.paths.plugins_dir / name
+    if not pdir.is_dir() or plugins.is_local_authored(decl['source'], pdir):
+        return False
+    pref = actions._vcs_preference(ctx)
+    old = vcs.detect(pdir, pref)
+    if old is None or plugins.dir_name(new_source) != name or not plugins.is_git_source(new_source):
+        return False
+    new, _how = plugins.source_vcs({'source': new_source, 'vcs': new_vcs}, None, pref)
+    return new != old
+
+
+def _set_source_across_vcs(ctx, decl, new_source, new_vcs):
+    '''`set-source` to a source of another version-control system: a fresh clone in the new system,
+    through `plugin add --replace` (the old copy moved aside, restored if the new source doesn't sync,
+    kept as `<name>.replaced-<date>` when it holds work; the primary stays primary). Its history is
+    not converted.'''
+    from .. import actions
+    ok, msg, results = actions.plugin_add(ctx, new_source, decl.get('ref'), local=True, replace=True,
+                                          vcs_name=new_vcs)
+    _print_sync(ctx, results)
+    for line in msg.split('\n'):
+        print(f'configsys: {line}')
+    if ok:
+        print('configsys: the new source uses another version-control system, so its copy is a fresh '
+              'clone — the old history is not converted (convert it first, e.g. `hg convert`, if you '
+              'need it)')
+    return 0 if ok else 1
 
 
 def _retarget_clone(ctx, old_dir, new_source):
@@ -502,7 +539,8 @@ def cmd_plugin(ctx, args):
         ok, msg, results = actions.plugin_add(ctx, args.source, args.ref,
                                               local=getattr(args, 'local', False),
                                               pin=getattr(args, 'pin', False),
-                                              replace=getattr(args, 'replace', False))
+                                              replace=getattr(args, 'replace', False),
+                                              vcs_name=getattr(args, 'vcs', None))
         _print_sync(ctx, results)
         if not ok:
             print(f'configsys: {msg}')

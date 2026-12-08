@@ -51,10 +51,16 @@ def test_the_contract_has_both_halves():
 
 
 def test_detect_reads_the_checkout(tmp_path):
-    assert base.detect(tmp_path) is None
+    assert base.detect(tmp_path) is None and base.backend_for(tmp_path) is None
     (tmp_path / '.git').mkdir()
-    assert base.detect(tmp_path) is Git and Git.holds(tmp_path)
+    assert base.detect(tmp_path) == 'git' and base.backend_for(tmp_path) is Git and Git.holds(tmp_path)
     assert vcs.backend('git') is Git and vcs.backend('nope') is None
+
+
+def test_every_backend_matches_its_system_entry():
+    for name, cls in vcs.BACKENDS.items():
+        sysm = vcs.SYSTEMS[name]
+        assert (cls.tool, cls.component, cls.markers) == (sysm.tool, sysm.component, sysm.markers)
 
 
 def test_a_backend_binds_its_sync_half(tmp_path):

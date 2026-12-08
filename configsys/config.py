@@ -295,6 +295,12 @@ class Config:
         v = layers.merge_scalar(self._layers, 'driver-preference', _MACHINE_ROLES)
         return _leaves(v) or None
 
+    def vcs_preference(self):
+        '''The `vcs-preference:` order (whole-list replace across repo < primary < user), or None for
+        the default (vcs.DEFAULT_PREFERENCE).'''
+        v = layers.merge_scalar(self._layers, 'vcs-preference', _MACHINE_ROLES)
+        return _leaves(v) or None
+
     def auto_tighten(self):
         '''Opt-in (default off): when true, resolution AUTO-SELECTS a floor-satisfying install
         method for a provider whose default method can't meet a version floor — the gentoo-ish

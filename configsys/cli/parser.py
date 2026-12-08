@@ -16,6 +16,7 @@ Split out of app.py (review-2026-11-2 D2); the handlers live in the sibling cli/
 import argparse
 from pathlib import Path
 from .settings import _SHOW_TARGETS
+from ..vcs.base import DEFAULT_PREFERENCE as _VCS_NAMES
 
 
 _EPILOG = '''\
@@ -642,6 +643,9 @@ def build_parser():
                                       'machine). Nothing is declared if the sync fails.')
     pa.add_argument('source', help='github:owner/repo | gitlab:owner/repo | git URL | local path')
     pa.add_argument('--ref', help='use this tag / commit / branch (saved as the plugin\'s `ref:`)')
+    pa.add_argument('--vcs', choices=list(_VCS_NAMES),
+                    help='the source\'s version-control system, saved as its `vcs:` — only needed when '
+                         'the source doesn\'t say (a plain https URL of a non-git repository)')
     pa.add_argument('--pin', action='store_true',
                     help='also record the synced content\'s sha256; content that later differs is '
                          'quarantined')
@@ -790,6 +794,10 @@ def build_parser():
     pss.add_argument('name', help='declared plugin name')
     pss.add_argument('source', help='new source: github:owner/repo | gitlab:owner/repo | git URL | '
                                     'local path')
+    pss.add_argument('--vcs', choices=list(_VCS_NAMES),
+                     help='the new source\'s version-control system (saved as `vcs:`); a source of '
+                          'another system than the synced copy is cloned afresh, the old copy kept '
+                          'if it holds work')
 
     rp = sub.add_parser('report', help='assemble an install-failure report (OS + route + driver '
                                        'output) and file it upstream — you approve the full text first',

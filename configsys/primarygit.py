@@ -276,8 +276,9 @@ class PrimaryState:
 
 def local_work(root, source=None):
     """What deleting the checkout at `root` would lose for good — `[]` when nothing: one line each
-    for uncommitted changes, commits no remote has, stashes, a repo with no remote at all, and a
-    plugin authored in place (its `source:` IS this dir — `plugin init`). The guard every rmtree of a
+    for uncommitted changes, commits no remote has, stashes, a repo with no remote at all, a checkout
+    of a system configsys can't inspect yet (vcs.unsupported — counted as work), and a plugin
+    authored in place (its `source:` IS this dir — `plugin init`). The guard every rmtree of a
     plugin clone asks first (review-2026-11-2 A3). Best-effort: a git error reads as "can't tell",
     which is reported as work (refuse rather than guess)."""
     from . import plugins as _plugins
@@ -287,8 +288,13 @@ def local_work(root, source=None):
     lost = []
     if source is not None and _plugins.is_local_authored(source, root):
         lost.append('it is its own source (authored here, e.g. by `plugin init`) — the only copy')
-    if not Git.holds(root):
+    from . import vcs
+    system = vcs.detect(root)
+    if system is None:
         return lost
+    if vcs.unsupported(system):                        # can't look inside: refuse rather than guess
+        return lost + [f'it is a {vcs.SYSTEMS[system].label} checkout configsys can\'t inspect yet, '
+                       f'so whatever it holds counts as work']
     try:
         repo = PrimaryRepo(root)
         dirty = repo.dirty()

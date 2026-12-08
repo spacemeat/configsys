@@ -139,6 +139,20 @@ an ssh source (`git@host:owner/repo.git`), a `file:` URL, or a local path works 
 must be a git repository: configsys clones it, so `sync` picks up what you have *committed* there.
 A local path is saved as an absolute path when you add it.
 
+**Version control.** Each plugin's version-control system is read from its synced copy (`.git`,
+`.hg`, `.jj`, `.svn`, …). Before the first sync, the source says it: an explicit `vcs:` on its entry
+(`plugin add --vcs hg`), a `<system>+<url>` source (`hg+https://…`, `fossil+https://…`), a system's
+own scheme (`svn://`, `svn+ssh://`, `:pserver:`), a local path's own checkout, or a git-hosted
+address (`github:`, `gitlab:`, `git@…`, `….git`), which goes to git (or jj, when you prefer it).
+Anything else goes to the first system in `vcs-preference` (default `[ git jj hg fossil svn p4 cvs ]`),
+which also decides who drives a copy holding two at once (a jj repository with a `.git`). These
+automatic choices only pick a system configsys can drive, which so far is git alone. A source or
+synced copy of another system is reported (`failed (configsys can't drive Mercurial repositories
+yet)`, and a `check` warning), never half-synced, and its copy counts as work that `plugin remove`
+won't delete without `--force`. A missing tool is named with the component that installs it
+(`configsys install mercurial`). The hg, fossil, jj, svn, cvs and p4 backends are planned
+(docs/todo/vcs-backends-plan.md).
+
 **Refs.** `ref:` is a tag, commit, or branch. A tag or commit checks out exactly that; a branch
 fast-forwards to the remote's tip on each sync; no `ref:` follows the remote's default branch.
 For a plugin that ships code, pin a tag or commit — trust re-arms on any content change anyway
@@ -182,7 +196,7 @@ clone — a push URL you set by hand is kept), so you can push a plugin you auth
 | `configsys plugin undo [--yes]` | Take back the newest change configsys committed to your primary (§8): dropped if it was never pushed and is the last commit, else reverted by a new `Undo: …` commit (undo again to redo). Refused while you have uncommitted edits to its files. Shows the change and asks first on a terminal; off a terminal it needs `--yes`. |
 | `configsys plugin push [--include-edits] [--yes]` | Publish your primary plugin (§8): commit, combine with what your other machines pushed (asking about any file both changed), list what will leave this machine and ask, then push to its branch. Edits you made by hand are included only if you say yes (or pass `--include-edits`); `--yes` pushes without the final question. |
 | `configsys plugin init [name] [--dry-run] [--force]` | Create your primary plugin from local bits, or merge them into the existing one (§8). |
-| `configsys plugin set-source <name> <source>` | Repoint a plugin's declared source (such as one `plugin init` made) to its pushed remote, e.g. `github:you/name`, and point the synced clone's `origin` at it too, so the next `sync` fetches from there. The clone is left alone when the new source syncs into a different directory (configsys tells you), isn't git-transported, or is the clone itself. To move a plugin to a source with a different name, use `plugin add <source> --replace`. |
+| `configsys plugin set-source <name> <source>` | Repoint a plugin's declared source (such as one `plugin init` made) to its pushed remote, e.g. `github:you/name`, and point the synced clone's `origin` at it too, so the next `sync` fetches from there. The clone is left alone when the new source syncs into a different directory (configsys tells you), isn't git-transported, or is the clone itself. To move a plugin to a source with a different name, use `plugin add <source> --replace`. A new source of another version-control system (`--vcs`, or a source that says so) is cloned afresh the way `--replace` does it: the old copy moved aside, put back if the new source doesn't sync, kept as `<name>.replaced-<date>` when it holds work. Its history is not converted. |
 
 The TUI **Plugins** screen (key `3`) shows the same tree, and below it the review (§6a) for
 the selected plugin — `↓` what would come in, `↑` what would go out — fetched in the background as
@@ -886,6 +900,8 @@ Plugins screen, `a` with a local path does the same.
 
 ## 10. Not supported yet
 
+- **Version-control systems other than git** for syncing or for your primary (hg, fossil, jj, svn,
+  cvs, p4 — known by sight, reported, not driven yet; see "Version control" in §4).
 - **Signature verification** of plugins other than your primary (your primary has
   `primary-verify: signed`, §8). For any other plugin, the `sha256:` content pin is the practical
   form for now.

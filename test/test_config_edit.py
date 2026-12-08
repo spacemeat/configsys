@@ -98,7 +98,7 @@ def test_clear_setting(tmp_path):
 def test_config_settings_view_has_desc_and_man(tmp_path):
     ctx, _user = _ctx(tmp_path)
     s = actions.config_settings(ctx)
-    assert set(s) == {'scope', 'driver-preference', 'disabled-drivers', 'auto-tighten', 'adopt-installed',
+    assert set(s) == {'scope', 'driver-preference', 'vcs-preference', 'disabled-drivers', 'auto-tighten', 'adopt-installed',
                       'refresh-before-execute', 'install-overlay', 'reboot-advice', 'splash', 'effects',
                       'orphans-ignore', 'machine', 'primary-push', 'primary-verify', 'primary-trust',
                       'detect-coexisting', 'installer-shell-writes', 'installer-shell-writes-allow',

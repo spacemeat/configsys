@@ -1,6 +1,6 @@
 # VCS backends — git behind a `Vcs` class, plus hg, fossil, jj, svn, cvs and p4
 
-> **Status: IN PROGRESS** — decisions locked 2026-12-08; phase 0 done (git behind `configsys/vcs/`); phases 1–6 not started.
+> **Status: IN PROGRESS** — decisions locked 2026-12-08; phases 0 (git behind `configsys/vcs/`) and 1 (detection, `vcs-preference:`, `vcs:`, jujutsu) done; phases 2–6 not started.
 
 ## Goal
 
@@ -160,10 +160,27 @@ and plugins don't break.
    git through `repo.git(...)` (inside the backend's runner, but not yet behind contract methods);
    they move behind `Vcs` methods once hg gives the contract a second shape. User-facing hints that
    name git commands (`git -C … log`) likewise become per-backend then.
-1. **Detection + settings.** (+ decision 11: `set-source` across VCSes, VCS-aware `local_work`.)
+1. **Detection + settings.** *(done)* (+ decision 11: `set-source` across VCSes, VCS-aware `local_work`.)
    `detect()` from disk with `vcs-preference:` tie-breaks, `for_source()`
    from schemes and the `vcs:` plugin-entry field, the `check` mismatch warning, the setting row,
    missing-tool errors naming the component, the `jujutsu` component.
+   *As built:* `vcs.SYSTEMS` (base.py — every system by sight: label, tool, component, markers, the
+   URL prefixes its tool takes, whether it speaks git) apart from `vcs.BACKENDS` (what's driven);
+   `detect` / `present` / `for_source` / `unsupported` / `System.missing`; automatic choices (an
+   unmarked URL, a two-system checkout) pick only DRIVEN systems, so putting jj first can't break git
+   syncs before the jj backend exists, while an explicit `vcs:`, scheme or `.hg` checkout of an
+   undriven system is reported (`plugins.vcs_refusal` -> `failed (…)`, nothing run). `vcs:` on
+   plugins entries (`_decl` / `_emit_decl` / `upsert_decl`, `plugin add --vcs`, `set-source --vcs`);
+   `vcs-preference` setting row + `Config.vcs_preference`, threaded into `plugins.sync`; `check`:
+   `plugins.vcs_warnings` (unknown `vcs:`, undriven entry/checkout, `vcs:` vs checkout) + unknown
+   preference names; `local_work` counts an undriven checkout as work; `set-source` across systems
+   = `plugin add --replace` (`cli.plugin._crosses_vcs`); `git+https://` stripped for git; content
+   hash skips every backend's markers. `jujutsu` (+ `-dotfiles`, `-glue`): native on Arch, Alpine,
+   Void, Tumbleweed, atomic (brew `jj`); static musl tarball; brew; cargo `jj-cli` never-auto —
+   names probed in podman 2026-12-08. Tests: test/test_vcs_detect.py.
+   **Note for phase 2:** `System.installed()` asks PATH only, so a tarball-installed `jj` (aliased
+   by its glue, not on PATH) reads as missing to configsys — look in the component's install
+   location too.
 2. **Distributed backends:** hg, fossil, jj — full primary support (journal commits, push/combine
    with the structural merge where the tool allows, undo, log, review) and plugin sync.
 3. **Held changes + centralized backends:** `held.py`, then svn, cvs (decision 7's depth), p4

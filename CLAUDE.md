@@ -228,7 +228,13 @@ version-control backend in `configsys/vcs/` (`vcs.git.Git` — the repository ha
 argv-and-scrubbed-env discipline, `primarygit.PrimaryRepo` is its old name — and `vcs.git.GitSync`,
 the sync half through the runner: plugin sync, review cache, `plugin init`, and the shell fragments
 the source/go-install/aur drivers splice in); `test/test_vcs_backends.py` fails on a git command
-spelled anywhere else. hg/fossil/jj/svn/cvs/p4 backends are planned (docs/todo/vcs-backends-plan.md);
+spelled anywhere else. `vcs.SYSTEMS` knows git/jj/hg/fossil/svn/p4/cvs by sight (markers, tool,
+component, URL schemes): a repo's system is read from its checkout (`vcs.detect`, tie-broken by the
+uniform `vcs-preference:` setting), else said by its source (`vcs.for_source`: a plugins entry's
+`vcs:`, a scheme, a git-hosted address); only systems with a backend (`vcs.BACKENDS` — git so far)
+are picked automatically, and an entry or checkout of another is `failed (…)` at sync + a `check`
+warning (`plugins.vcs_warnings`), its copy counted as work (`primarygit.local_work`). The other
+backends are planned (docs/todo/vcs-backends-plan.md);
 `.hu` files merge structurally (`humerge`, git's merge driver for that one
 command only); humon TEXT surgery is ONE module, `configsys/hutext.py`. Publishing (`plugin push` /
 Plugins `P`: one undoable combine, every question a `primarygit.Question`), the `primary-push`

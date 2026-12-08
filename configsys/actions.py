@@ -12,7 +12,7 @@ import os
 import re
 from pathlib import Path
 
-from . import layers, plugins, primarygit, settings
+from . import layers, plugins, primarygit, settings, vcs
 from .driver import SAFE_VERSION_RE
 
 
@@ -1636,26 +1636,38 @@ def _verify_primary(ctx):
         return False
 
 
+def _vcs_preference(ctx):
+    '''The `vcs-preference:` order, or None (the default) when the config can't be read.'''
+    try:
+        return ctx.config.vcs_preference()
+    except Exception:                                # noqa: BLE001 — a sync never fails on this
+        return None
+
+
 def plugin_sync(ctx, decls):
     '''Sync each declared plugin to its ref (transitive fixpoint). Returns [(name, action)].'''
     ctx.ensure_plugin_code()     # register transports from already-trusted plugins before sync
     results = plugins.sync(ctx.runner, ctx.paths.plugins_dir, decls,
-                           locked=_locks(ctx), verify_primary=_verify_primary(ctx))
+                           locked=_locks(ctx), verify_primary=_verify_primary(ctx),
+                           vcs_preference=_vcs_preference(ctx))
     ctx.invalidate()             # new data files / drivers are now on disk — rebuild so they surface
     invalidate_location_cache(ctx)   # a synced plugin can MOVE installs (e.g. a build `dir:`): the
     # shell glue must not keep pointing at the old place for the cache's hour
     return results
 
 
-def plugin_add(ctx, source, ref=None, *, local=False, pin=False, replace=False):
+def plugin_add(ctx, source, ref=None, *, local=False, pin=False, replace=False, vcs_name=None):
     '''Sync-FIRST add: a source that can't be cloned declares nothing. Lands in the primary's
     transitive `plugins:` (portable) when a primary is set, else this machine's top config (or with
     `local=True`). `pin` records the synced content sha256. If a plugin of the same NAME is already
     declared from a DIFFERENT source, refuse unless `replace=True` (then drop the old one first — the
     easy way to swap an in-development local copy for its published version). Returns (ok, message,
-    sync_results).'''
+    sync_results). `vcs_name` records the source's version-control system (`vcs:`) when the source
+    alone doesn't say.'''
     import shutil
     pretend = bool(getattr(ctx.runner, 'pretend', False))
+    if vcs_name and vcs_name not in vcs.SYSTEMS:
+        return False, vcs.unsupported(vcs_name), []
     if not pretend:
         ctx.ensure_user_config()
     typed_local = plugins.is_local_source(source)
@@ -1710,7 +1722,8 @@ def plugin_add(ctx, source, ref=None, *, local=False, pin=False, replace=False):
         pdir.rename(backup)                              # clear the dir so the new source clones clean
         moved = True
 
-    results = plugin_sync(ctx, [{'source': source, 'ref': sync_ref}])
+    results = plugin_sync(ctx, [{'source': source, 'ref': sync_ref,
+                                 **({'vcs': vcs_name} if vcs_name else {})}])
     if not results or not plugins.sync_succeeded(results[0][1]):
         if moved:                                        # restore the old synced dir; decls untouched
             if pdir.exists():
@@ -1761,12 +1774,12 @@ def plugin_add(ctx, source, ref=None, *, local=False, pin=False, replace=False):
                            (plugins.read_manifest(primary_dir).get('plugins') or [])) if d]
     else:
         cfg_file, cur = ctx.paths.user_config_file, decls
-    target, existing = plugins.upsert_decl(cur, source, ref)
+    target, existing = plugins.upsert_decl(cur, source, ref, vcs_name)
     if was_primary:                                  # a swap keeps the primary designation (A3)
         for d in cur:
             d.pop('primary', None)
         target['primary'] = True
-    if not existing or ref is not None or was_primary:   # a bare re-add changes nothing to write
+    if not existing or ref is not None or was_primary or vcs_name:   # a bare re-add changes nothing
         plugins.set_declared(cfg_file, cur)
     pin_msg = ''
     if pin:                                          # trust-on-first-use content pin

@@ -25,6 +25,7 @@ from pathlib import Path
 import humon
 
 from . import layers, primarygit, splashes, versions
+from . import vcs
 from .vcs import git as _gitvcs
 from .vcs.git import Git, GitSync
 from .driver import Driver
@@ -74,7 +75,7 @@ __all__ = [
 
 
 def _decl(entry, *, allow_primary=False):
-    '''Normalize one plugins: entry -> {source, ref?, sha256?, primary?} or None.'''
+    '''Normalize one plugins: entry -> {source, ref?, vcs?, sha256?, primary?} or None.'''
     if not (isinstance(entry, dict) and entry.get('source')):
         return None
     source, ref = str(entry['source']), entry.get('ref')
@@ -84,6 +85,8 @@ def _decl(entry, *, allow_primary=False):
     if source.startswith('-') or (ref is not None and str(ref).startswith('-')):
         return None
     d = {'source': source, 'ref': ref}
+    if entry.get('vcs'):
+        d['vcs'] = str(entry['vcs'])                # the source's version-control system, when said
     if entry.get('sha256'):
         d['sha256'] = entry['sha256']               # only when pinned (keeps decls tidy)
     if allow_primary and layers.parse_bool(entry.get('primary'), False):
@@ -214,8 +217,9 @@ def source_url(source):
 def clone_url(source):
     '''The URL the git transport clones/fetches — source_url's. A CONFIGSYS_GIT_TOKEN is NOT put in
     it (it would land in the command log, `--pretend` output and the clone's .git/config): the
-    fetches carry it as an HTTP header in their environment instead (_noninteractive_git_env).'''
-    return source_url(source)
+    fetches carry it as an HTTP header in their environment instead (_noninteractive_git_env). An
+    explicit `git+https://…` source is handed to git as `https://…`.'''
+    return vcs.SYSTEMS['git'].tool_url(source_url(source))
 
 
 # CONFIGSYS_GIT_TOKEN as an http extraheader for the github: / gitlab: hosts (vcs/git.py)
@@ -386,7 +390,7 @@ def checksum_ok(plugins_dir, decl):
 # Names/suffixes excluded from the content hash: VCS metadata and Python bytecode caches (the
 # latter is written *by* importing the plugin, so hashing it would invalidate the plugin's own
 # trust on the next run).
-_HASH_SKIP_DIRS = {'__pycache__', *Git.markers}   # a VCS's own metadata is no plugin content
+_HASH_SKIP_DIRS = {'__pycache__', *(m for s in vcs.SYSTEMS.values() for m in s.markers)}   # VCS metadata is no plugin content
 
 
 def plugin_identity(plugin_dir):
@@ -1148,10 +1152,12 @@ def set_declared(user_config_file, decls):
 
 
 def _emit_decl(d):
-    '''One `plugins:` entry, `{ source: …  ref: …  sha256: …  primary: true }`, on one line.'''
+    '''One `plugins:` entry, `{ source: …  ref: …  vcs: …  sha256: …  primary: true }`, on one line.'''
     entry = f'{{ source: {_scalar(d["source"])}'
     if d.get('ref'):
         entry += f'  ref: {_scalar(d["ref"])}'
+    if d.get('vcs'):
+        entry += f'  vcs: {_scalar(d["vcs"])}'
     if d.get('sha256'):
         entry += f'  sha256: {_scalar(d["sha256"])}'
     if d.get('primary'):
@@ -1725,16 +1731,20 @@ def find_decl(decls, plugins_dir, ident):
     return None
 
 
-def upsert_decl(decls, source, ref):
+def upsert_decl(decls, source, ref, vcs_name=None):
     '''Add `source` to a decls list, or re-pin its ref if already there (`ref=None` leaves an
-    existing decl's ref alone — dropping a pin is explicit). Returns (target, existed); target is a
-    live element of `decls`.'''
+    existing decl's ref alone — dropping a pin is explicit; likewise `vcs_name`). Returns (target,
+    existed); target is a live element of `decls`.'''
     target = next((d for d in decls if d['source'] == source), None)
     if target is not None:
         if ref is not None:
             target['ref'] = ref
+        if vcs_name:
+            target['vcs'] = vcs_name
         return target, True
     target = {'source': source, 'ref': ref}
+    if vcs_name:
+        target['vcs'] = vcs_name
     decls.append(target)
     return target, False
 
@@ -1941,15 +1951,67 @@ def _transport_for(source):
     return _TRANSPORTS.get(scheme, _git_transport)
 
 
-def sync(runner, plugins_dir, decls, *, locked=(), verify_primary=False):
+def source_vcs(decl, dest=None, preference=None):
+    '''(system, how) for a plugins entry: the system of its checkout at `dest` when there is one (the
+    disk wins — it is what's there), else what the source says (vcs.for_source: its `vcs:`, a scheme,
+    a local path's checkout, a git-hosted address, the preference). `how` adds 'synced'.'''
+    if dest is not None and Path(dest).is_dir():
+        found = vcs.detect(dest, preference)
+        if found:
+            return found, 'synced'
+    local = _local_source_path(decl['source'])
+    return vcs.for_source(decl['source'], decl.get('vcs'), preference,
+                          local_path=local if local is not None and local.is_dir() else None)
+
+
+def vcs_refusal(decl, dest, preference=None):
+    '''Why the built-in version-control path can't sync this entry (its system has no backend yet,
+    `vcs:` names an unknown system, or the tool isn't installed), else None.'''
+    name, _how = source_vcs(decl, dest, preference)
+    why = vcs.unsupported(name)
+    if why:
+        return why
+    return vcs.SYSTEMS[name].missing()
+
+
+def vcs_warnings(plugins_dir, decls, preference=None):
+    '''`check` lines about plugins' version control: a `vcs:` naming an unknown system, an entry or
+    checkout of a system configsys can't drive yet, and a `vcs:` its synced checkout contradicts.'''
+    out = []
+    for d in decls:
+        if not is_git_source(d['source']):
+            continue                                 # a registered transport fetches it
+        name = dir_name(d['source'])
+        dest = Path(plugins_dir) / name
+        said = d.get('vcs')
+        if said and said not in vcs.SYSTEMS:
+            out.append(f'plugin {name}: {vcs.unsupported(said)}')
+            continue
+        on_disk = vcs.detect(dest, preference) if dest.is_dir() else None
+        if said and on_disk and said != on_disk:
+            out.append(f'plugin {name}: `vcs: {said}`, but its synced copy is a '
+                       f'{vcs.SYSTEMS[on_disk].label} checkout — configsys goes by the checkout')
+        if is_local_authored(d['source'], dest):
+            system = on_disk
+        else:
+            system = source_vcs(d, dest, preference)[0]
+        if system in vcs.SYSTEMS and vcs.unsupported(system):
+            out.append(f'plugin {name}: {vcs.unsupported(system)}, so it is not synced'
+                       + (' or committed to' if d.get('primary') else ''))
+    return out
+
+
+def sync(runner, plugins_dir, decls, *, locked=(), verify_primary=False, vcs_preference=None):
     '''Sync each declared plugin to plugins_dir/<name> at its ref, via its transport (git by
     default; a registered transport claims a `<scheme>:` source). Returns [(name, action)].
     Transitive: after a plugin is synced, plugins named in ITS manifest `plugins:` are enqueued
     and synced too (fixpoint, deduped by dir) — so a primary/personal plugin pulls its own
     plugin set. A plugin whose dir name is in `locked` is left exactly as it is ('locked'); the
     plugins its on-disk manifest declares are still visited. `verify_primary` (`primary-verify:
-    signed`): the primary takes in only signed commits ('unsigned' otherwise). Best-effort: a
-    transport failure becomes a per-plugin 'failed' action, never an exception.'''
+    signed`): the primary takes in only signed commits ('unsigned' otherwise). `vcs_preference`: the
+    `vcs-preference:` order (vcs.for_source); an entry whose system configsys can't drive yet, or
+    whose tool isn't installed, is 'failed (<why>)'. Best-effort: a transport failure becomes a
+    per-plugin 'failed' action, never an exception.'''
     results, seen = [], set()
     stack = list(decls)
     while stack:
@@ -1963,9 +2025,15 @@ def sync(runner, plugins_dir, decls, *, locked=(), verify_primary=False):
         else:
             try:
                 transport = _transport_for(d['source'])
-                kw = ({'follow_default': True, 'verify': verify_primary}
-                      if transport is _git_transport and d.get('primary') else {})
-                action = transport(runner, plugins_dir / name, d['source'], d.get('ref'), **kw)
+                why = None
+                if transport is _git_transport and not is_local_authored(d['source'], plugins_dir / name):
+                    why = vcs_refusal(d, plugins_dir / name, vcs_preference)
+                if why:
+                    action = f'failed ({why})'
+                else:
+                    kw = ({'follow_default': True, 'verify': verify_primary}
+                          if transport is _git_transport and d.get('primary') else {})
+                    action = transport(runner, plugins_dir / name, d['source'], d.get('ref'), **kw)
             except Exception as e:                   # noqa: BLE001 — isolate a bad transport
                 action = f'failed ({e})'
         results.append((name, action))

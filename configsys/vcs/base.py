@@ -18,11 +18,24 @@ only on the half it needs:
 says plainly when the primary's system can't (fail closed where it guards trust — a system that
 can't verify signatures never passes `primary-verify: signed`).
 
-Detection (which backend drives a checkout) and the `vcs-preference:` tie-break are phase 1; until
-then `detect` knows only git.
+`SYSTEMS` describes every system configsys knows by sight — its tool, the catalog component that
+installs it, the entries that mark its checkouts, the URL schemes that name it — whether or not a
+backend drives it yet (`vcs.BACKENDS`). So an hg checkout reads as "Mercurial, which configsys can't
+drive yet", never as "not a checkout". Which system a repo uses (docs/todo/vcs-backends-plan.md,
+decisions 4–5):
+
+  * an existing checkout — read from disk (`present`); two at once (jj colocated with `.git`) are
+    settled by `vcs-preference:` (`detect`);
+  * a source not cloned yet — an explicit `vcs:` on its plugins entry, else a scheme that names a
+    system (`hg+https://…`, `svn://…`, `:pserver:…`), else a local path's checkout, else a git-hosted
+    address (`github:`, `git@host:`, `….git`) goes to the first system in the preference that speaks
+    git, else the first in the preference (`for_source`). Automatic choices only pick a system a
+    backend drives; an explicit one that isn't driven yet is reported as such (`unsupported`).
 '''
 
+import os
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -37,6 +50,130 @@ UNDO_AFTER_PUSH = 'undo-after-push'  # undo a change already published
 
 CAPABILITIES = frozenset({LOCAL_COMMITS, BRANCHES, SIGNATURES, MERGE_TOOL, HISTORY, REVIEW_DIFF,
                           UNDO_AFTER_PUSH})
+
+
+@dataclass(frozen=True)
+class System:
+    '''One version-control system as configsys knows it by sight (no backend needed).'''
+    name: str                 # the `vcs:` value
+    label: str                # what people call it
+    tool: str                 # its executable
+    component: str            # the catalog component that installs the tool
+    markers: tuple            # entries in a checkout's root that say this system drives it
+    native: tuple = ()        # URL prefixes the tool itself takes (kept as they are)
+    speaks_git: bool = False  # can clone and push a git remote (jj)
+
+    def explicit(self, source):
+        '''`source` written as `<name>+<url>` (`hg+https://…`)?'''
+        return source.startswith(self.name + '+') and '://' in source
+
+    def names(self, source):
+        return self.explicit(source) or source.startswith(self.native)
+
+    def tool_url(self, source):
+        '''The URL the tool is handed: an explicit `<name>+` prefix dropped unless the tool takes it
+        itself (`svn+ssh://`).'''
+        if self.explicit(source) and not source.startswith(self.native):
+            return source[len(self.name) + 1:]
+        return source
+
+    def installed(self):
+        return shutil.which(self.tool) is not None
+
+    def missing(self):
+        '''One sentence when the tool isn't on PATH (naming the component that installs it), else None.'''
+        if self.installed():
+            return None
+        return (f"{self.label} (`{self.tool}`) isn't installed — `configsys install {self.component}`, "
+                f'or install it any way you like')
+
+    def holds(self, root):
+        root = Path(root)
+        marks = self.markers
+        if self.name == 'p4' and os.environ.get('P4CONFIG'):
+            marks = marks + (os.environ['P4CONFIG'],)    # p4 names a workspace by its config file
+        return any((root / m).exists() for m in marks)
+
+
+SYSTEMS = {s.name: s for s in (
+    System('git', 'git', 'git', 'git', ('.git',), ('git://',)),
+    System('jj', 'Jujutsu', 'jj', 'jujutsu', ('.jj',), (), speaks_git=True),
+    System('hg', 'Mercurial', 'hg', 'mercurial', ('.hg',)),
+    System('fossil', 'Fossil', 'fossil', 'fossil', ('.fslckout', '_FOSSIL_')),
+    System('svn', 'Subversion', 'svn', 'subversion', ('.svn',), ('svn://', 'svn+ssh://')),
+    System('p4', 'Perforce', 'p4', 'perforce', ('.p4config',)),
+    System('cvs', 'CVS', 'cvs', 'cvs', ('CVS',), (':pserver:', ':ext:', ':local:', ':gserver:')),
+)}
+DEFAULT_PREFERENCE = ('git', 'jj', 'hg', 'fossil', 'svn', 'p4', 'cvs')
+
+
+def preference_order(preference=None):
+    '''Every known system, `preference` first (unknown names skipped), then the default order.'''
+    seen = []
+    for n in list(preference or ()) + list(DEFAULT_PREFERENCE):
+        if n in SYSTEMS and n not in seen:
+            seen.append(n)
+    return seen
+
+
+def unknown_preferences(preference):
+    '''The names in a `vcs-preference:` list configsys doesn't know.'''
+    return [str(n) for n in (preference or ()) if n not in SYSTEMS]
+
+
+def driven(name):
+    from . import BACKENDS
+    return name in BACKENDS
+
+
+def present(root):
+    '''The systems whose markers are in the checkout at `root`, in the default order.'''
+    return [n for n in DEFAULT_PREFERENCE if SYSTEMS[n].holds(root)]
+
+
+def detect(root, preference=None):
+    '''The system driving the checkout at `root`, or None. Two at once (jj colocated with git, hg-git)
+    -> the first in `preference` that a backend drives; else the first present.'''
+    here = present(root)
+    if len(here) < 2:
+        return here[0] if here else None
+    for n in preference_order(preference):
+        if n in here and driven(n):
+            return n
+    return [n for n in preference_order(preference) if n in here][0]
+
+
+def _git_hosted(source):
+    return (source.startswith(('github:', 'gitlab:', 'git@', 'git://'))
+            or source.rstrip('/').endswith('.git'))
+
+
+def for_source(source, declared=None, preference=None, local_path=None):
+    '''(system name, how it was decided) for a source not cloned yet (or being re-cloned). `declared`
+    is the plugins entry's `vcs:`; `local_path` the directory a local-path source names. `how` is
+    'declared' | 'scheme' | 'checkout' | 'git-hosted' | 'preference'.'''
+    if declared:
+        return str(declared), 'declared'
+    for n in DEFAULT_PREFERENCE:
+        if SYSTEMS[n].names(source):
+            return n, 'scheme'
+    if local_path is not None:
+        found = detect(local_path, preference)
+        if found:
+            return found, 'checkout'
+    order = [n for n in preference_order(preference) if driven(n)] or ['git']
+    if _git_hosted(source):
+        return next((n for n in order if n == 'git' or SYSTEMS[n].speaks_git), 'git'), 'git-hosted'
+    return order[0], 'preference'
+
+
+def unsupported(name):
+    '''One sentence when configsys can't drive `name` (unknown, or no backend yet), else None.'''
+    if name not in SYSTEMS:
+        return f"`vcs: {name}` isn't a version-control system configsys knows ({', '.join(SYSTEMS)})"
+    if not driven(name):
+        return f"configsys can't drive {SYSTEMS[name].label} repositories yet"
+    return None
 
 
 class Vcs:
@@ -160,10 +297,8 @@ class VcsSync:
         raise NotImplementedError
 
 
-def detect(root):
-    '''The backend class driving the checkout at `root`, or None.'''
+def backend_for(root, preference=None):
+    '''The backend class driving the checkout at `root`, or None (no checkout, or a system no
+    backend drives yet).'''
     from . import BACKENDS
-    for cls in BACKENDS.values():
-        if cls.holds(root):
-            return cls
-    return None
+    return BACKENDS.get(detect(root, preference))

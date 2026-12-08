@@ -210,6 +210,16 @@ def check_report(ctx):
                           f'primary (use true or false)'
                           for _src, _val in _plugins.bad_primary_values(ctx.paths.user_config_file)]
     conflict_warnings += ctx.plugin_code_conflicts    # code-only (version-source/transport)
+    from .. import vcs as _vcs
+    try:
+        _vpref = ctx.config.vcs_preference()
+    except ConfigsysError:
+        _vpref = None
+    conflict_warnings += _plugins.vcs_warnings(ctx.paths.plugins_dir, _decls, _vpref)
+    _unknown_vcs = _vcs.base.unknown_preferences(_vpref)
+    if _unknown_vcs:
+        conflict_warnings.append(f'vcs-preference: {", ".join(_unknown_vcs)} — not a version-control '
+                                 f'system configsys knows ({", ".join(_vcs.SYSTEMS)}); ignored')
     conflict_warnings += [_plugins.fmt_shadow(*s) for s in
                           _plugins.shadowed_builtins(ctx.paths.plugins_dir, _decls)]
     conflict_warnings += [f"plugin {_plugins.dir_name(d['source'])}: `{e}` points outside the "

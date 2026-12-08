@@ -133,6 +133,11 @@ other value is likewise refused, warned about, and read as the default.
   (on this machine's block or a parent of it) ranks ahead of this setting on that OS. Drivers that
   no list names rank last and tie with each other, and a choice that comes down to such a tie is an
   error.
+- **`vcs-preference`** (list, uniform; default `[ git jj hg fossil svn p4 cvs ]`): the order of
+  version-control systems configsys prefers. It decides which system drives a checkout that holds
+  two (a jj repository with a `.git` beside it), and which one clones a plugin source that names
+  none. Only systems configsys can drive are picked this way (so far, git); a list needn't name every
+  system, and the rest follow in the default order.
 - **`disabled-drivers`** (list of via names, machine; default none): turns install methods off on
   this machine. Their bindings stop matching, like a false `when:`, so a `suggests:` that needs one
   is skipped and a `requires:` that needs one is an error. Naming this OS's package manager (`apt`,
@@ -356,6 +361,13 @@ plugins: [
   colon must be quoted.
 - **`ref:`** is a tag, commit or branch. A tag or commit checks out exactly that; a branch follows
   the remote tip; no `ref:` follows the default branch.
+- **`vcs:`** (optional) names the source's version-control system: `git`, `jj`, `hg`, `fossil`,
+  `svn`, `p4` or `cvs`. Usually you don't need it. An existing checkout says what it is, and so does
+  a source written as `<system>+<url>` (`hg+https://example.org/repo`) or in a system's own scheme
+  (`svn://…`, `svn+ssh://…`, `:pserver:…`). A `github:` / `gitlab:` / `git@…` / `….git` source is git
+  (or jj, if you prefer it). Any other source goes to the first system in `vcs-preference`. Only git
+  can be synced so far; a source of another system is reported, not synced. `configsys check` warns
+  when `vcs:` disagrees with the checkout already on disk.
 - **`sha256:`** (optional) pins the plugin's exact content; a mismatch quarantines it.
 - **`primary: true`** makes it your primary plugin (only one; `configsys plugin bless <source>`
   writes it for you).
