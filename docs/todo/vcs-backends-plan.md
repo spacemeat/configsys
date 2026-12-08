@@ -1,0 +1,180 @@
+# VCS backends — git behind a `Vcs` class, plus hg, fossil, jj, svn, cvs and p4
+
+> **Status: PLAN** — decisions locked 2026-12-08 (grill rounds 1–2); nothing built.
+
+## Goal
+
+Every version-control operation configsys performs goes through one `Vcs` base class with a
+subclass per system, and each repo configsys touches is driven by the system it actually uses. A
+primary kept in Mercurial syncs, records configsys's edits, pushes, undoes and shows its log through
+`hg`. A plugin can come from a Fossil or Subversion URL. A source build can clone an hg upstream. The
+VCS tool does not have to be a configsys-managed component: configsys uses whatever is on PATH, and
+names the component (`cfs install mercurial`) when it is missing.
+
+## Where git is used today (the surface to move)
+
+| user | what | how it calls git now |
+|---|---|---|
+| `primarygit` (~1750 lines) | write journal + commit, state (↑↓●), fetch, push/combine (merge driver, rebase/replay, stash), undo (revert), log, signature checks, `local_work` | all through `PrimaryRepo` (argv, scrubbed env, pathspecs on stdin) |
+| `plugins._git_transport`, `latest_ref`, `fetch_ref`, `review_fetch`, `unsigned_commits`, `_set_push_remote` | clone/fetch/checkout at a ref, ls-remote for `--latest`, review cache (an inert bare repo), push URL → ssh | runner shell strings |
+| `review.py` | `plugin diff` (show/diff/ls-files/log between two commits) | `PrimaryRepo` |
+| `humerge.main` | git's merge-driver protocol around the structural `.hu` merge | `git merge-file` |
+| `cli/plugin.py` | `plugin init` (`git init -b main`, add, commit) | runner |
+| `drivers/source.py`, `drivers/go_install.py` | clone/fetch/force-checkout/`clean -xfd` an upstream | runner shell strings |
+| `drivers/aur.py` | clone an AUR package | stays git (AUR *is* git) |
+| `reportgen._git_rev` | configsys's own revision for a report | stays git (configsys is cloned from git) |
+
+Subcommands in use: rev-parse, checkout, remote, log, rev-list, add, symbolic-ref, stash, fetch,
+rm, reset, revert, merge, diff, commit, status, show, push, merge-base, config, rebase, merge-file,
+ls-tree, ls-files, init, for-each-ref, diff-tree, clean, checkout-index, branch, …
+
+## Locked decisions
+
+1. **Backends:** git, hg, fossil, jj (distributed); svn, cvs, p4 (centralized). Breezy/bzr, pijul
+   and darcs are left to plugin-registered backends (decision 9). jj needs a new `jujutsu` catalog
+   component; the others exist (git, mercurial, fossil, subversion, cvs, perforce).
+2. **Centralized systems hold changes until push.** Where commit = publish (svn, cvs, p4), the write
+   journal's "commit" records a **held change** instead: the paths it wrote plus the action's message,
+   kept in `<state>/vcs-held/<plugin>/` (on p4, the changes also sit in one numbered pending
+   changelist). `plugin push` = update, then one server commit of every held change, the message
+   listing each action. Nothing leaves the machine before a push, exactly as with git; the ↑ count
+   counts held changes. The hand-edit rule is unchanged: a recorded file that already had changes of
+   yours is left out, and named.
+3. **Scope: everything** except AUR and configsys's own revision — the primary, every plugin sync,
+   review, `plugin init`, latest-ref, and upstream builds (a `vcs:` field on source and go-install
+   bindings).
+4. **Detection:** an existing checkout is read from disk (`.git`, `.hg`, `.jj`, `.fslckout` /
+   `_FOSSIL_`, `.svn`, `CVS/`, p4 via `P4CONFIG` / `p4 -d DIR where`). Before a first clone the source
+   says it: a scheme (`hg+https://`, `hg+ssh://`, `svn://`, `svn+ssh://`, `svn+https://`,
+   `fossil+https://`, `cvs:` / a `:pserver:` / `:ext:` root, `p4:`), or an optional `vcs:` on the
+   `plugins:` entry. A declared `vcs:` that disagrees with the checkout is a `check` warning (the disk
+   wins — it's what's there).
+5. **`vcs-preference:`** — a machine setting, nature uniform, default `[ git jj hg fossil svn p4 cvs ]`.
+   It decides (a) which system drives a checkout that holds two (jj colocated with `.git`, hg-git),
+   and (b) what clones a source that names no system (its first entry). Unmarked URLs are never
+   probed with each tool in turn. git first keeps today's behavior; a jj user puts jj ahead of git.
+6. **p4 gets a client per plugin per machine:** `configsys-<plugin>-<machine>` (sanitized to p4's
+   client-name rules), root = the plugin dir, view = the depot path, `Host:` set so p4 refuses it
+   anywhere else, `Options: allwrite` so files are writable for configsys's writers. configsys says
+   it created the client, and `plugin remove` deletes only a client configsys created. Refused while
+   `machine:` is the default `this-machine` (two boxes would share one client).
+7. **CVS depth: sync + held changes.** Checkout/update, held changes, push (update then commit).
+   Undo only before a push; log and review diffs are declined with a message (no repository-wide
+   revisions to read them from).
+8. **Naming:** VCS, not RCS (RCS is itself a tool). Class `Vcs`, field `vcs:`, setting
+   `vcs-preference:`, module `configsys/vcs/`.
+9. **Plugin ABI:** the `Vcs` base class and `register_vcs(name, cls)` join the frozen ABI, pinned by
+   `test/test_abi_surface.py`. `register_transport` stays for sources that are not a VCS (tarball,
+   OCI).
+
+## Defaults (proposed; veto any)
+
+- **Fail closed on missing capability.** `primary-verify: signed` on a system that can't verify
+  signatures (svn, cvs, p4; hg/fossil only where their signing is configured) refuses the sync and
+  says why — never a silent skip. Same for `primary-trust: signed`.
+- **Structural `.hu` merge** plugs into each system's merge-tool hook, set per command and never
+  configured permanently: git (merge driver, today), hg (`--config merge-tools.configsys.*` +
+  `merge-patterns`), jj (`--config merge-tools.configsys.*`, `jj resolve --tool`), svn
+  (`--diff3-cmd` wrapper). Fossil and cvs fall back to the existing per-file conflict prompts.
+  `humerge.main` keeps git's argv protocol; each backend adapts its own call into it.
+- **A missing tool is never installed for you.** The error names the catalog component. A source /
+  go-install binding with `vcs: hg` must also `requires: mercurial`; `routecheck` lints one that
+  doesn't (as it should for `requires: git` today).
+- **Undo before a push on a centralized system** restores each file from configsys's own pre-action
+  copy (saved in the held change), so undoing the newest action doesn't also discard earlier held
+  ones on the same file. svn undo after a push = `svn merge -c -N` + commit (held, like any change);
+  p4 = `p4 undo`; cvs declines.
+- **p4 writers:** `will_write(path)` (already called before every write into the primary) also calls
+  `vcs.prepare_write(path)` — `p4 edit` on a read-only file in a workspace configsys didn't create.
+  New/removed files are opened at commit time with `p4 reconcile` over the recorded paths only.
+- **Credentials stay each tool's own:** non-interactive env per system for background fetches (git
+  `GIT_TERMINAL_PROMPT=0` + ssh BatchMode, hg `--noninteractive` + `ui.ssh` BatchMode, svn
+  `--non-interactive`, fossil none needed, p4 `P4PASSWD` never set by configsys — a missing ticket is
+  an error saying `p4 login`). `CONFIGSYS_GIT_TOKEN` stays git-only (github:/gitlab: shorthands).
+- **The `github:` / `gitlab:` shorthands stay git.** Other hosts' shorthands are a later nicety.
+- **Every VCS call is an argv list with a scrubbed env** (the `PrimaryRepo` discipline extended):
+  each backend declares the env it drops (git's repo-locating `GIT_DIR`…; `CVSROOT` when a checkout
+  names its own root; `P4CLIENT`/`P4PORT` overridden by explicit `-c`/`-p` flags) and the env it
+  sets for parseable output (`HGPLAIN=1`; `LC_ALL=C` for svn/cvs/p4). Writes still go through
+  `ctx.runner` so `--pretend` echoes them.
+
+## Design sketch
+
+```
+configsys/vcs/
+  base.py      Vcs (frozen ABI), Capability flags, VcsResult, detect(), for_source(), registry
+  git.py       Git      — today's PrimaryRepo + the plugin transport's commands, moved
+  hg.py        Mercurial
+  jj.py        Jujutsu  (jj git clone/fetch/push; its working copy is a commit — `jj commit PATHS`)
+  fossil.py    Fossil   (clone FILE.fossil + open; autosync OFF so commit stays local)
+  svn.py       Subversion   (held changes)
+  cvs.py       Cvs          (held changes)
+  p4.py        Perforce     (held changes in a pending changelist; client management)
+  held.py      the held-change store shared by the centralized backends
+```
+
+`Vcs` has two halves, so a driver can depend on only what it needs:
+
+- **Fetch half** (source/go-install/every plugin sync): `clone(url, dest, ref)`, `update(dest)`,
+  `checkout(dest, ref, force=False)`, `clean(dest)` (pristine for a rebuild), `is_dirty(dest)`,
+  `remote_refs(url)` (latest-ref: tags + default branch), `current_rev(dest)`.
+- **Repo half** (the primary; plugin review): `status`/`dirty`, `branch`/`tracking`,
+  `ahead_behind`, `commit(paths, message, ident)` (or hold), `fetch`, `incoming`, `push`, `combine`
+  (merge/rebase with the structural merge), `log(n)`, `undo(change)`, `diff(base, target)` /
+  `show(rev, path)` / `new_files` (review), `verify_signatures(range)`, `local_work`, `init`.
+
+Each subclass declares `capabilities` (`local_commits`, `branches`, `signatures`, `merge_tool`,
+`history`, `review_diff`, `undo_after_push`); callers ask before offering a feature and say plainly
+when the primary's system can't do it. `primarygit` becomes `primary.py` (the journal, Question/
+PushUI flow and messages stay; every git call becomes a `Vcs` call), and `primarygit` names keep
+resolving through the PEP 562 `_MOVED` shim the CLI and TUI already use, so `Driver.will_write`
+and plugins don't break.
+
+## Phases
+
+0. **Extract git.** Introduce `configsys/vcs/` with `Vcs` + `Git`; move every git call site
+   (PrimaryRepo, the plugin transport, review, plugin init, source, go-install) behind it with **no
+   behavior change** — the full suite and `test/routing_golden.json` unchanged, the pretend sweeps
+   green. Capability flags and the two halves land here, shaped by git.
+1. **Detection + settings.** `detect()` from disk with `vcs-preference:` tie-breaks, `for_source()`
+   from schemes and the `vcs:` plugin-entry field, the `check` mismatch warning, the setting row,
+   missing-tool errors naming the component, the `jujutsu` component.
+2. **Distributed backends:** hg, fossil, jj — full primary support (journal commits, push/combine
+   with the structural merge where the tool allows, undo, log, review) and plugin sync.
+3. **Held changes + centralized backends:** `held.py`, then svn, cvs (decision 7's depth), p4
+   (client management, `prepare_write`, pending changelist).
+4. **Upstream builds:** `vcs:` on source and go-install bindings (+ the `requires:` lint), using the
+   fetch half.
+5. **ABI freeze:** `register_vcs`, the `Vcs` docstring's frozen list, `test_abi_surface`,
+   docs/plugins.md §7a, `/add-driver`-style checklist for a new backend (and an inventory test like
+   `test_driver_inventory`).
+6. **Docs:** docs/plugins.md (sources, primary per VCS, capability table), config-format.md
+   (`vcs-preference:`, `vcs:`), routing-model (source `vcs:`), README, CLAUDE.md, glossary (VCS,
+   held change).
+
+## Testing
+
+- Unit: each backend against local repos made in the test's temp dir — hg, fossil, svn (`file://`
+  repo via `svnadmin create`), cvs (`:local:` root), jj (`jj git init`). Marked to skip when that tool
+  isn't installed (none are installed in the hermetic suite by default — they're `real_runner`
+  tests behind a tool check).
+- p4: needs `p4d` (free for small use) — a podman harness `test/run-vcs-in-podman.sh` that installs
+  every tool and runs the backend suite plus a primary round-trip (sync → configsys edit → push →
+  second machine sync → undo) per system.
+- Pretend sweep: every new write path (held store, p4 client create/delete) under `--pretend`.
+
+## Parked
+
+- Hosting shorthands beyond github:/gitlab: (`sourcehut:`, `chiselapp:`).
+- A native jj merge-tool for `.hu` beyond `jj resolve --tool` (jj records conflicts in commits —
+  worth revisiting once phase 2 shows how it behaves).
+- Breezy/bzr, pijul, darcs as core backends (plugin territory, decision 9).
+- Signed-commit verification for hg/fossil beyond what their own tools report.
+
+## Open questions backlog
+
+- Does a held change survive a machine reinstall? (It lives in the state dir, not the repo — today
+  an unpushed git commit lives in the repo.) Proposal: keep it in the state dir, and `plugin push`
+  reminds you while any are held.
+- Should `plugin set-source` be allowed to change a plugin's VCS (git → hg migration), or refuse and
+  ask for remove + add?
