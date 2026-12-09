@@ -53,7 +53,7 @@ def test_both_change_one_column_adds_and_removes_combine():
     theirs = BASE.replace('desk: [ btop fzf ]', 'desk: [ btop jq ]')          # dropped fzf, added jq
     r = humerge.merge(BASE, mine, theirs)
     assert r.conflicts == []
-    assert _data(r.text)['picks']['desk'] == ['btop', 'ripgrep', 'jq']
+    assert _data(r.text)['picks']['desk'] == ['btop', 'jq', 'ripgrep']   # a sorted set stays sorted
 
 
 def test_a_new_column_and_a_new_setting_from_theirs_keep_their_text():
@@ -168,7 +168,7 @@ def test_the_driver_settles_what_git_cannot(tmp_path):
     mine = BASE.replace('desk: [ btop fzf ]', 'desk: [ btop fzf ripgrep ]')
     theirs = BASE.replace('desk: [ btop fzf ]', 'desk: [ btop jq ]')
     rc, out = _driver(tmp_path, BASE, mine, theirs)
-    assert rc == 0 and _data(out)['picks']['desk'] == ['btop', 'ripgrep', 'jq']
+    assert rc == 0 and _data(out)['picks']['desk'] == ['btop', 'jq', 'ripgrep']   # a sorted set stays sorted
 
 
 @needs_git
@@ -516,3 +516,19 @@ def test_a_new_plugin_goes_where_its_side_put_it():
     theirs2 = _plugins_text(('a', 'v1'), ('c', 'v1'), ('d', 'v1'), ('b', 'v1'))
     got = [p['source'][len('github:me/'):] for p in _data(humerge.merge(base, mine, theirs2).text)['plugins']]
     assert got == ['a', 'c', 'd', 'b', 'x']
+
+
+def test_a_set_configsys_laid_out_keeps_its_letter_rows_through_a_merge():
+    # theirs added one pick to a long column in configsys's layout: the merged file changes one row
+    from configsys import hutext
+    names = [f'{c}{n}' for c in 'abcdefgh' for n in ('ab', 'cd', 'ef', 'gh')] + [f'f-{n:02d}' for n in range(20)]
+    col = hutext.name_list(names, 8, 14, as_set=True)
+    base = '{\n    picks: {\n        desk: ' + col + '\n    }\n}\n'
+    theirs = base.replace(hutext.name_list(names, 8, 14, as_set=True),
+                          hutext.name_list(names + ['cz'], 8, 14, as_set=True))
+    mine = base.replace('{\n    picks', '{\n    machine: desk\n    picks')
+    r = humerge.merge(base, mine, theirs)
+    assert r.conflicts == []
+    assert sorted(_data(r.text)['picks']['desk']) == sorted(names + ['cz'])
+    changed = [line for line in r.text.splitlines() if line not in mine.splitlines()]
+    assert len(changed) == 1 and changed[0].strip().startswith('cab') and changed[0].rstrip().endswith('cz')

@@ -910,7 +910,7 @@ def test_plugin_init_repoints_live_dotfile_links_at_the_moved_store(tmp_path):
     (lambda f: plugins.read_scalar_section(f, 'splash'),
      lambda f, v: plugins.set_scalar_section(f, 'splash', v), 'plain', None),
     (lambda f: plugins.read_list_section(f, 'disabled-drivers'),
-     lambda f, v: plugins.set_list_section(f, 'disabled-drivers', v), ['snap', 'aur'], []),
+     lambda f, v: plugins.set_list_section(f, 'disabled-drivers', v), ['aur', 'snap'], []),  # a set: sorted
     (plugins.read_theme, plugins.set_theme, {'colors': {'a': '#000000'}, 'splash': 'x'}, {}),
 ])
 def test_single_file_section_round_trips(tmp_path, read, write, value, empty):

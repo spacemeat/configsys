@@ -1311,22 +1311,12 @@ def read_dispositions(config_file):
     return _read_top(config_file, 'dispositions', 'map')
 
 
-def _emit_map_packed(section, m, indent, width=96):
-    '''A scalar map serialized with several `key: value` pairs PER LINE (wrapped to `width`), instead
-    of one per line — humon treats the separators as whitespace, so this stays valid and compact even
-    for a big `dispositions:`/`pins:` after a triage pass.'''
+def _emit_map_packed(section, m, indent):
+    """A scalar map with several `key: value` pairs per line, sorted, one starting letter per line
+    (hutext.map_rows) — a big `dispositions:` after a triage pass stays compact AND diffs by row."""
     inner = ' ' * (indent + 4)
-    lines, cur = [], ''
-    for k, v in m.items():
-        tok = f'{hutext.key(k)}: {_scalar(v)}'
-        if cur and len(inner) + len(cur) + 2 + len(tok) > width:
-            lines.append(inner + cur)
-            cur = tok
-        else:
-            cur = f'{cur}  {tok}' if cur else tok
-    if cur:
-        lines.append(inner + cur)
-    return '\n'.join([f'{section}: {{'] + lines + [' ' * indent + '}'])
+    rows = [inner + r for r in hutext.map_rows(m, indent + 4)]
+    return '\n'.join([f'{section}: {{'] + rows + [' ' * indent + '}'])
 
 
 def set_dispositions(config_file, disp):
@@ -1346,39 +1336,14 @@ def read_picks(config_file):
             for m, v in pk.items() if isinstance(v, (list, tuple, str))}
 
 
-PICKS_WIDTH = 100                                    # a picks line's budget, indent included
-
-
-def _pick_lines(comps, indent):
-    """One machine's picks, sorted, as the lines inside its `[ ]`: one line per starting letter,
-    wrapped within a letter at PICKS_WIDTH. Adding or removing a pick then changes only its own
-    letter's line, so a diff of a few-hundred-pick list stays readable (picks are a set; order
-    carries no meaning)."""
-    lines, cur, letter = [], '', None
-    for c in sorted(set(comps), key=lambda c: (c.lower(), c)):
-        word, first = _scalar(c), c[:1].lower()
-        if cur and (first != letter or indent + len(cur) + 2 + len(word) > PICKS_WIDTH):
-            lines.append(cur)
-            cur = ''
-        cur = f'{cur}  {word}' if cur else word
-        letter = first
-    return lines + ([cur] if cur else [])
-
-
 def _emit_picks(picks, indent):
-    pad, inner, items = ' ' * indent, ' ' * (indent + 4), ' ' * (indent + 8)
+    """`picks:` — each machine's column a set (hutext.name_list: sorted, one starting letter per row
+    once it no longer fits on its line)."""
+    pad, inner = ' ' * indent, ' ' * (indent + 4)
     lines = ['picks: {']
     for m, comps in picks.items():
-        head = f'{inner}{hutext.key(m)}:'
-        if not comps:
-            lines.append(f'{head} []')
-            continue
-        rows = _pick_lines(comps, indent + 8)
-        flat = f'{head} [ {"  ".join(rows)} ]'
-        if len(flat) <= PICKS_WIDTH:                     # a short list stays on its one line
-            lines.append(flat)
-        else:
-            lines += [f'{head} [', *(items + r for r in rows), f'{inner}]']
+        head = f'{inner}{hutext.key(m)}: '
+        lines.append(head + hutext.name_list(comps, indent + 4, len(head), as_set=True))
     return '\n'.join(lines + [pad + '}'])
 
 
@@ -1418,8 +1383,11 @@ def read_list_section(config_file, key):
 
 def set_list_section(config_file, key, items):
     '''Rewrite a top-level list `<key>: [ ... ]` in place, or remove the node when empty.'''
+    from .settings import SETTINGS
+    as_set = not getattr(SETTINGS.get(key), 'ordered', True)   # an unknown list keeps its order
     _write_top(config_file, key, items,
-               lambda indent: f'{key}: [ {"  ".join(_scalar(i) for i in items)} ]')
+               lambda indent: f'{key}: ' + hutext.name_list(items, indent, indent + len(key) + 2,
+                                                            as_set=as_set))
 
 
 def _emit_kv(key, value, indent):
@@ -1434,7 +1402,8 @@ def _emit_kv(key, value, indent):
     if isinstance(value, bool):
         return f'{pad}{hutext.key(key)}: {"true" if value else "false"}'
     if isinstance(value, list):
-        return f'{pad}{hutext.key(key)}: [ {"  ".join(_scalar(x) for x in value)} ]'
+        head = f'{pad}{hutext.key(key)}: '
+        return head + hutext.name_list(value, indent, len(head))         # ordered (a gradient)
     return f'{pad}{hutext.key(key)}: {_scalar(value)}'
 
 

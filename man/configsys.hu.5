@@ -162,6 +162,15 @@ When you have no primary plugin (or it isn't synced), everything lands in your t
 \fBconfigsys pin promote <name>\fR does the same for one pin.
 .PP
 An environment variable always wins over both (the per-run escape hatch), and is shown as the source when set.
+.SS How configsys writes lists
+.PP
+Your \fB.hu\fR files are for reading, and you mostly read them in diffs, so configsys lays out every list it writes the same way. A list that fits on its line (100 columns) stays there. A longer one goes one row per line under its key:
+.IP \(bu 2
+a list whose order means nothing — a \fBpicks:\fR column, \fBdisabled-drivers\fR, \fBorphans-ignore\fR, \fBinstaller-shell-writes-allow\fR, the \fBuninstall:\fR queue — is written \fBsorted, one starting letter per row\fR (a letter with many names wraps onto more rows), so adding or removing a name changes only its own row; \fBdispositions:\fR is written the same way, several \fBname: state\fR pairs per row;
+.IP \(bu 2
+a list whose order is meaning — \fBdriver-preference\fR, \fBvcs-preference\fR, a theme gradient — keeps your order and only wraps.
+.PP
+configsys rewrites a section it edits as a whole, so a comment \fIinside\fR that section is not kept (comments elsewhere in the file are). When \fBplugin push\fR combines your primary with another machine's, a list in this layout keeps it; a list you laid out by hand keeps its lines and comments, with the other machine's names inserted beside their neighbours.
 .SH PICKS: WHAT A MACHINE INSTALLS
 .PP
 The install set is the \fBcomponent × machine matrix\fR: \fBpicks:\fR holds one component list per machine, and \fBmachine:\fR says which column \fIthis\fR box is. A machine installs exactly the components picked for it; nothing is inferred from profiles.
@@ -177,7 +186,7 @@ picks: {
 .fi
 .RE
 .PP
-When configsys writes a column (any \fBpicks\fR edit, from the CLI or the TUI), it sorts the list and, once it no longer fits on one line, puts one starting letter per line (a long letter wraps), so adding or removing a pick changes one line of the file's diff. Comments inside \fBpicks:\fR are not kept when configsys rewrites it.
+configsys writes each column sorted, one starting letter per line once it no longer fits on one (see "How configsys writes lists" above).
 .IP \(bu 2
 \fBconfigsys picks list|add|rm [--machine M]\fR edits a column (default: this box's); \fBpicks to-primary\fR moves this box's local picks into the primary plugin so they travel.
 .IP \(bu 2

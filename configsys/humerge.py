@@ -41,6 +41,7 @@ import sys
 from difflib import SequenceMatcher
 
 from .hutext import emit as _emit, key as _safe_key, scalar_end as _scalar_end, skip_blank
+from .hutext import name_list as _name_list, set_order as _set_order
 
 GONE = object()                                       # "this side has no such key"
 
@@ -233,7 +234,9 @@ class _Merge:
         if _set_like(path) and _scalars(m) and _scalars(t) and (b is GONE or _scalars(b)):
             bb = b if isinstance(b, list) else []
             dropped = {x for x in bb if x not in t}
-            return [x for x in m if x not in dropped] + [x for x in t if x not in bb and x not in m]
+            got = [x for x in m if x not in dropped] + [x for x in t if x not in bb and x not in m]
+            # a set configsys wrote (sorted) stays sorted, so theirs' additions land in their rows
+            return _set_order(got) if [str(x) for x in m] == _set_order(m) else got
         if _matches(path, ORDERED_LISTS) and _scalars(m) and _scalars(t) and (b is GONE or _scalars(b)):
             bb = b if isinstance(b, list) else []
             shared = set(bb) & set(m) & set(t)
@@ -353,7 +356,8 @@ def _emit_entry(k, v, indent, top):
     if top and k == 'plugins' and isinstance(v, list) and all(isinstance(d, dict) for d in v):
         from .plugins import _emit_block
         return _emit_block(v, indent)
-    return f'{_safe_key(k)}: {_emit(v, indent)}'
+    head = f'{_safe_key(k)}: '
+    return head + _emit(v, indent, indent + len(head))
 
 
 def _remove(text, k):
@@ -437,6 +441,18 @@ def _relist(text, old, new):
     return text
 
 
+def _relaid(text, start, vs, end, old, new):
+    '''A name list's new text: in configsys's own layout (hutext.name_list) when it was written in
+    it — a set stays sorted in its letter rows — else `_relist`'s in-place edit, which keeps a
+    hand-laid list's lines and comments.'''
+    indent, lead = _indent_at(text, start), _indent_at(text, vs)
+    sets = [str(x) for x in old] == _set_order(old) and [str(x) for x in new] == _set_order(new)
+    for as_set in ((True, False) if sets else (False,)):
+        if text[vs:end] == _name_list(old, indent, lead, as_set=as_set):
+            return _name_list(new, indent, lead, as_set=as_set)
+    return _relist(text[vs:end], old, new)
+
+
 def _rewrite(text, m, t_text, t, merged, depth):
     '''`text` (mine's map) rewritten to hold `merged`; t_text/t is theirs' map, or None.'''
     for k in [k for k in m if k not in merged]:
@@ -462,7 +478,7 @@ def _rewrite(text, m, t_text, t, merged, depth):
         if tv == nv and tspan:
             piece = t_text[tspan[0]:tspan[2]]
         elif _scalars(mv) and _scalars(nv) and text[vs:vs + 1] == '[':
-            piece = text[start:vs] + _relist(text[vs:end], mv, nv)
+            piece = text[start:vs] + _relaid(text, start, vs, end, mv, nv)
         elif isinstance(mv, dict) and isinstance(nv, dict) and text[vs:vs + 1] == '{':
             sub_t = t_text[tspan[1]:tspan[2]] if (tspan and isinstance(tv, dict)
                                                  and t_text[tspan[1]:tspan[1] + 1] == '{') else None

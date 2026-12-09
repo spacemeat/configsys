@@ -217,19 +217,79 @@ def scalar_end(text, i):
     return j
 
 
-def emit(v, indent):
-    '''Humon text for a value whose first line sits at `indent` (one-line name lists).'''
+# -- the one layout for name lists (docs/config-format.md "How configsys writes lists") --
+#
+# A .hu file is for people, and people read it in diffs. A list of names that fits on its line stays
+# there; a longer one goes one row per line under its key. A SET (picks, disabled-drivers, … — order
+# carries no meaning) is written sorted, one starting letter per row (a long letter wraps), so adding
+# or removing a name changes only its own row. An ORDERED list (driver-preference, a profile's terms,
+# a theme gradient) keeps its order and only wraps at WIDTH.
+
+WIDTH = 100                                            # a line's budget, indent included
+
+
+def set_order(items):
+    '''The order a set-like name list is written in: deduplicated, case-insensitively sorted.'''
+    return sorted({str(x) for x in items}, key=lambda s: (s.lower(), s))
+
+
+def _rows(tokens, width, group):
+    '''Pack `tokens` (text, group key) into rows of at most `width` columns, a new row whenever the
+    group key changes (when `group`).'''
+    rows, cur, last = [], '', None
+    for tok, g in tokens:
+        if cur and ((group and g != last) or len(cur) + 2 + len(tok) > width):
+            rows.append(cur)
+            cur = ''
+        cur = f'{cur}  {tok}' if cur else tok
+        last = g
+    return rows + ([cur] if cur else [])
+
+
+def name_rows(items, indent, *, as_set):
+    '''The rows of a name list whose rows sit at column `indent` (see the layout note above).'''
+    names = set_order(items) if as_set else [str(x) for x in items]
+    return _rows([(scalar(n), n[:1].lower()) for n in names], WIDTH - indent, as_set)
+
+
+def name_list(items, indent, lead=None, *, as_set=False):
+    '''`[ … ]` for a list of scalars whose key sits at column `indent`; `lead` is the column its `[`
+    starts at (default: `indent`), to tell whether it fits on that line.'''
+    if not items:
+        return '[]'
+    rows = name_rows(items, indent + 4, as_set=as_set)
+    flat = '[ ' + '  '.join(rows) + ' ]'
+    if (indent if lead is None else lead) + len(flat) <= WIDTH:
+        return flat
+    pad = ' ' * (indent + 4)
+    return '\n'.join(['['] + [pad + r for r in rows] + [' ' * indent + ']'])
+
+
+def map_rows(m, indent):
+    '''A scalar map's `key: value` pairs, several per row, sorted by key, one starting letter per
+    row (`dispositions:` after a triage pass holds hundreds).'''
+    ks = set_order(m)
+    return _rows([(f'{key(k)}: {scalar(m[k])}', k[:1].lower()) for k in ks], WIDTH - indent, True)
+
+
+def emit(v, indent, lead=None):
+    '''Humon text for a value whose first line sits at `indent` (its key, when it has one, at
+    `indent`; `lead` = the column the value itself starts at). A list of names takes the name-list
+    layout, in its given order (this has no idea which lists are sets).'''
     pad, inner = ' ' * indent, ' ' * (indent + 4)
     if isinstance(v, dict):
         if not v:
             return '{}'
-        return '\n'.join(['{'] + [f'{inner}{key(k)}: {emit(x, indent + 4)}' for k, x in v.items()]
-                         + [pad + '}'])
+        body = []
+        for k, x in v.items():
+            head = f'{inner}{key(k)}: '
+            body.append(head + emit(x, indent + 4, len(head)))
+        return '\n'.join(['{'] + body + [pad + '}'])
     if isinstance(v, list):
         if not v:
             return '[]'
         if all(not isinstance(x, (dict, list)) for x in v):
-            return '[ ' + '  '.join(scalar(x) for x in v) + ' ]'
+            return name_list(v, indent, lead)
         return '\n'.join(['['] + [f'{inner}{emit(x, indent + 4)}' for x in v] + [pad + ']'])
     return scalar(v)
 

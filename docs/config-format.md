@@ -282,6 +282,24 @@ config), which is where an edit lands; `config show` prints the same.
 An environment variable always wins over both (the per-run escape hatch), and is shown as the
 source when set.
 
+### How configsys writes lists
+
+Your `.hu` files are for reading, and you mostly read them in diffs, so configsys lays out every list
+it writes the same way. A list that fits on its line (100 columns) stays there. A longer one goes
+one row per line under its key:
+
+- a list whose order means nothing — a `picks:` column, `disabled-drivers`, `orphans-ignore`,
+  `installer-shell-writes-allow`, the `uninstall:` queue — is written **sorted, one starting letter
+  per row** (a letter with many names wraps onto more rows), so adding or removing a name changes
+  only its own row; `dispositions:` is written the same way, several `name: state` pairs per row;
+- a list whose order is meaning — `driver-preference`, `vcs-preference`, a theme gradient — keeps
+  your order and only wraps.
+
+configsys rewrites a section it edits as a whole, so a comment *inside* that section is not kept
+(comments elsewhere in the file are). When `plugin push` combines your primary with another
+machine's, a list in this layout keeps it; a list you laid out by hand keeps its lines and comments,
+with the other machine's names inserted beside their neighbours.
+
 ## Picks: what a machine installs
 
 The install set is the **component × machine matrix**: `picks:` holds one component list per
@@ -297,10 +315,8 @@ picks: {
 }
 ```
 
-When configsys writes a column (any `picks` edit, from the CLI or the TUI), it sorts the list and,
-once it no longer fits on one line, puts one starting letter per line (a long letter wraps), so
-adding or removing a pick changes one line of the file's diff. Comments inside `picks:` are not
-kept when configsys rewrites it.
+configsys writes each column sorted, one starting letter per line once it no longer fits on one
+(see "How configsys writes lists" above).
 
 - `configsys picks list|add|rm [--machine M]` edits a column (default: this box's); `picks
   to-primary` moves this box's local picks into the primary plugin so they travel.

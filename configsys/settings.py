@@ -31,6 +31,7 @@ class Setting:
     getter: str = None
     editable: bool = True
     machine_section: bool = True
+    ordered: bool = False      # a list whose ORDER is meaning (written as given, never sorted)
     man: str = 'configsys.hu(5)'
     desc: str = ''
 
@@ -39,9 +40,10 @@ _ROWS = [
     Setting('scope', 'scalar', 'machine', choices=('user', 'system'), layout=True, getter='default_scope',
             desc='Default install scope: user (~, the default when unset) or system (/opt, needs root).'),
     Setting('driver-preference', 'list', 'uniform', routing=True, layout=True, getter='driver_preference',
+            ordered=True,
             desc=('Order ties between equally-valid install methods break in (unlisted drivers follow, in'
                  ' the default order).')),
-    Setting('vcs-preference', 'list', 'uniform', getter='vcs_preference',
+    Setting('vcs-preference', 'list', 'uniform', getter='vcs_preference', ordered=True,
             desc=('Version-control systems in the order configsys prefers them (default: git jj hg '
                   'fossil svn p4 cvs): which one drives a checkout that holds two (a jj repo with a '
                   '.git), and which one clones a plugin source that names none. Only systems configsys '

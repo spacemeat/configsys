@@ -2,7 +2,7 @@
 each machine's Included component set. Writer round-trip, Config accessors, and the plural fan-out
 `set_included` action.'''
 
-from configsys import actions, layers, plugins
+from configsys import actions, hutext, layers, plugins
 from configsys.config import Config
 
 
@@ -245,7 +245,7 @@ def test_requested_keeps_the_picks_order_across_hash_seeds(tmp_path):
 
 def test_a_long_picks_list_is_sorted_and_wrapped_one_line_per_letter(tmp_path):
     # a few hundred picks is normal: written one line per starting letter (wrapped within a letter at
-    # PICKS_WIDTH), so adding a pick changes only its own line of the diff
+    # hutext.WIDTH), so adding a pick changes only its own line of the diff
     f = tmp_path / 'u.hu'
     f.write_text('{ }\n', encoding='utf-8')
     comps = ['zoxide', 'btop', 'bat', 'fd', 'fish'] + [f'font-{n:03d}' for n in range(30)] + ['htop']
@@ -254,7 +254,7 @@ def test_a_long_picks_list_is_sorted_and_wrapped_one_line_per_letter(tmp_path):
     body = text[text.index('desk: [') + len('desk: ['):text.index(']', text.index('desk: ['))]
     rows = [r.strip() for r in body.strip().splitlines()]
     assert rows[0] == 'bat  btop' and rows[-2:] == ['htop', 'zoxide']
-    assert all(len(r) <= plugins.PICKS_WIDTH for r in text.splitlines())
+    assert all(len(r) <= hutext.WIDTH for r in text.splitlines())
     assert {r.split()[0][0] for r in rows if r.startswith('f')} == {'f'} and len(rows) > 4  # f wraps
     assert 'laptop: [ btop  fish ]' in text                     # a short list stays on one line
     assert sorted(plugins.read_picks(str(f))['desk']) == sorted(comps)
@@ -263,3 +263,21 @@ def test_a_long_picks_list_is_sorted_and_wrapped_one_line_per_letter(tmp_path):
     plugins.set_picks(str(f), {'desk': comps + ['helix'], 'laptop': ['fish', 'btop']})
     after = f.read_text().splitlines()
     assert len(after) == len(before) and sum(a != b for a, b in zip(before, after)) == 1
+
+
+def test_list_settings_sort_a_set_and_keep_an_ordered_list(tmp_path):
+    f = tmp_path / 'u.hu'
+    f.write_text('{ }\n', encoding='utf-8')
+    plugins.set_list_section(str(f), 'disabled-drivers', ['snap', 'flatpak', 'appImage'])
+    plugins.set_list_section(str(f), 'driver-preference', ['tarball', 'native', 'brew'])
+    text = f.read_text()
+    assert 'disabled-drivers: [ appImage  flatpak  snap ]' in text      # a set: sorted
+    assert 'driver-preference: [ tarball  native  brew ]' in text       # order is meaning: kept
+
+
+def test_dispositions_are_written_sorted_in_letter_rows(tmp_path):
+    f = tmp_path / 'u.hu'
+    f.write_text('{ }\n', encoding='utf-8')
+    plugins.set_dispositions(str(f), {'zed': 'seen', 'bat': 'seen', 'btop': 'interesting'})
+    assert 'bat: seen  btop: interesting\n' in f.read_text() and '    zed: seen\n' in f.read_text()
+    assert plugins.read_dispositions(str(f)) == {'bat': 'seen', 'btop': 'interesting', 'zed': 'seen'}

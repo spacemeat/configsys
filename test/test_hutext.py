@@ -24,6 +24,33 @@ def test_emit_writes_name_lists_on_one_line():
     assert hutext.emit({'desk': ['zsh', 'fish'], 'x': {}}, 0) == '{\n    desk: [ zsh  fish ]\n    x: {}\n}'
 
 
+# -- the one name-list layout: short lists stay on their line; long sets sort into letter rows -------
+
+_MANY = ['zsh', 'bat', 'btop', 'fd', 'fish'] + [f'font-{n:03d}' for n in range(25)] + ['htop', 'Helix']
+
+
+def test_a_long_set_sorts_into_one_row_per_starting_letter():
+    text = hutext.name_list(_MANY, 4, as_set=True)
+    rows = [r.strip() for r in text.splitlines()[1:-1]]
+    assert text.startswith('[\n        bat  btop\n') and text.endswith('\n    ]')
+    assert rows[-2:] == ['Helix  htop', 'zsh']                      # case-insensitive, by letter
+    assert all(len(line) <= hutext.WIDTH for line in text.splitlines())
+    assert len([r for r in rows if r.startswith('f')]) > 1          # a long letter wraps
+    assert sorted(layers.materialize_string('{ a: ' + text + ' }')['a']) == sorted(_MANY)
+
+
+def test_an_ordered_list_keeps_its_order_and_only_wraps():
+    text = hutext.name_list(_MANY, 0)
+    got = layers.materialize_string('{ a: ' + text + ' }')['a']
+    assert got == [str(x) for x in _MANY] and text.count('\n') > 2
+    assert hutext.name_list(['zsh', 'bat'], 0) == '[ zsh  bat ]'   # fits: stays on its line
+
+
+def test_a_packed_map_sorts_into_letter_rows():
+    rows = hutext.map_rows({'zed': 'seen', 'bat': 'seen', 'btop': 'interesting'}, 4)
+    assert rows == ['bat: seen  btop: interesting', 'zed: seen']
+
+
 # -- review-2026-11-2 A2: a scalar edit ends at its value, never at the end of the line ---------------
 
 def test_a_quoted_scalar_span_is_the_value_not_the_next_line():

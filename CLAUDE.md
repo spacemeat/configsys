@@ -255,7 +255,7 @@ registered system joins every lookup after core's (`vcs.known`), never under a c
 backend: the `/add-vcs` skill, enforced by `test/test_vcs_inventory.py`. jj, fossil, cvs and p4
 tests run in `test/run-vcs-in-podman.sh` (the host skips a missing tool);
 `.hu` files merge structurally (`humerge`: git's merge driver / hg's merge tool for that one
-command only, else settled from the three sides; `vcs.merge3` is the line merge without git); humon TEXT surgery is ONE module, `configsys/hutext.py`. Publishing (`plugin push` /
+command only, else settled from the three sides; `vcs.merge3` is the line merge without git); humon TEXT surgery is ONE module, `configsys/hutext.py` — with the one list layout every writer and humerge use (`hutext.name_list`: a set sorted in one-letter rows, an ordered list wrapped; `Setting.ordered`; docs/config-format.md "How configsys writes lists"). Publishing (`plugin push` /
 Plugins `P`: one undoable combine, every question a `primarygit.Question`), the `primary-push`
 modes, the ↑↓● state, `primary-verify: signed` (top config only) and `plugin log` / `plugin undo`
 → docs/plugins.md §8 (behavior) and §8a (how it is built).
