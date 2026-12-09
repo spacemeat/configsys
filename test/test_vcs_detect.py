@@ -1,8 +1,9 @@
 '''Which version-control system a repo uses (docs/todo/vcs-backends-plan.md phase 1, decisions 4, 5
 and 11): read from the checkout, settled by `vcs-preference:` when it holds two, said by the source
 (`vcs:`, a scheme, a local path's checkout, a git-hosted address) before a first clone — and the
-plain refusals while only git has a backend: a Mercurial plugin is reported, never half-synced; its
-copy counts as work nobody may delete; `check` says so; `set-source` to another system re-clones.'''
+plain refusals for a system no backend drives yet: a Subversion plugin is reported, never half-synced;
+its copy counts as work nobody may delete; `check` says so; `set-source` to another system
+re-clones.'''
 
 import shutil
 import subprocess
@@ -38,21 +39,31 @@ def test_a_p4_workspace_is_found_by_its_config_file(tmp_path, monkeypatch):
     assert vcs.detect(tmp_path) == 'p4'
 
 
-def test_a_colocated_jj_repo_is_driven_by_a_backend_configsys_has(tmp_path):
+def test_a_colocated_jj_repo_is_driven_by_the_preferred_system(tmp_path):
     (tmp_path / '.git').mkdir()
     (tmp_path / '.jj').mkdir()
     assert vcs.present(tmp_path) == ['git', 'jj']
-    # jj first in the preference, but no jj backend yet: git keeps driving it
-    assert vcs.detect(tmp_path, ['jj', 'git']) == 'git'
-    assert vcs.backend_for(tmp_path, ['jj']) is vcs.Git
+    assert vcs.detect(tmp_path) == 'git'                # the default order: git first
+    assert vcs.detect(tmp_path, ['jj', 'git']) == 'jj'
+    assert vcs.backend_for(tmp_path, ['jj']) is vcs.Jj
+    vcs.use_preference(['jj'])                          # the loaded config's, when none is handed in
+    try:
+        assert vcs.detect(tmp_path) == 'jj'
+    finally:
+        vcs.use_preference(None)
 
 
-def test_an_hg_checkout_is_known_but_has_no_backend(tmp_path):
-    (tmp_path / '.hg').mkdir()
-    assert vcs.detect(tmp_path) == 'hg' and vcs.backend_for(tmp_path) is None
-    assert vcs.unsupported('hg') == "configsys can't drive Mercurial repositories yet"
+def test_an_svn_checkout_is_known_but_has_no_backend(tmp_path):
+    (tmp_path / '.svn').mkdir()
+    assert vcs.detect(tmp_path) == 'svn' and vcs.backend_for(tmp_path) is None
+    assert vcs.unsupported('svn') == "configsys can't drive Subversion repositories yet"
     assert 'isn\'t a version-control system configsys knows' in vcs.unsupported('bzr')
-    assert vcs.unsupported('git') is None
+    assert vcs.unsupported('git') is None and vcs.unsupported('hg') is None
+    for marker, cls in (('.hg', vcs.Hg), ('.jj', vcs.Jj), ('.fslckout', vcs.Fossil)):
+        d = tmp_path / marker[1:]
+        d.mkdir()
+        (d / marker).mkdir() if marker != '.fslckout' else (d / marker).write_text('')
+        assert vcs.backend_for(d) is cls
 
 
 # -- a source that isn't cloned yet ---------------------------------------------------------------
@@ -62,8 +73,9 @@ def test_an_hg_checkout_is_known_but_has_no_backend(tmp_path):
     ('git@host:me/p.git', None, None, ('git', 'git-hosted')),
     ('https://example.org/x.git', None, None, ('git', 'git-hosted')),
     ('https://example.org/x', None, None, ('git', 'preference')),
-    ('https://example.org/x', None, ['hg', 'git'], ('git', 'preference')),   # hg not driven yet
-    ('github:me/p', None, ['jj', 'git'], ('git', 'git-hosted')),             # jj not driven yet
+    ('https://example.org/x', None, ['svn', 'git'], ('git', 'preference')),   # svn not driven yet
+    ('https://example.org/x', None, ['hg', 'git'], ('hg', 'preference')),
+    ('github:me/p', None, ['jj', 'git'], ('jj', 'git-hosted')),              # jj speaks git
     ('hg+https://example.org/x', None, None, ('hg', 'scheme')),
     ('svn://example.org/repo/trunk', None, None, ('svn', 'scheme')),
     ('svn+ssh://example.org/repo', None, None, ('svn', 'scheme')),
@@ -100,10 +112,10 @@ def test_preference_order_fills_in_the_rest():
 
 # -- sync refuses what it can't drive, before running anything ------------------------------------
 
-def test_sync_reports_an_hg_source_and_runs_nothing(tmp_path):
+def test_sync_reports_an_svn_source_and_runs_nothing(tmp_path):
     r = Runner(pretend=True)
-    out = plugins.sync(r, tmp_path / 'plugins', [{'source': 'hg+https://example.org/thing', 'ref': None}])
-    assert out == [('thing', "failed (configsys can't drive Mercurial repositories yet)")]
+    out = plugins.sync(r, tmp_path / 'plugins', [{'source': 'svn://example.org/thing', 'ref': None}])
+    assert out == [('thing', "failed (configsys can't drive Subversion repositories yet)")]
     assert r.calls == []
     assert not plugins.sync_succeeded(out[0][1])
 
@@ -116,11 +128,11 @@ def test_sync_says_how_to_get_a_missing_git(tmp_path, monkeypatch):
     assert r.calls == []
 
 
-def test_an_existing_hg_copy_is_never_synced_as_git(tmp_path):
-    (tmp_path / 'plugins' / 'p' / '.hg').mkdir(parents=True)
+def test_an_existing_svn_copy_is_never_synced_as_git(tmp_path):
+    (tmp_path / 'plugins' / 'p' / '.svn').mkdir(parents=True)
     r = Runner(pretend=True)
     out = plugins.sync(r, tmp_path / 'plugins', [{'source': 'github:me/p', 'ref': None}])
-    assert 'Mercurial' in out[0][1] and r.calls == []
+    assert 'Subversion' in out[0][1] and r.calls == []
 
 
 def test_the_vcs_field_round_trips_through_the_config(tmp_path):
@@ -138,15 +150,15 @@ def test_the_vcs_field_round_trips_through_the_config(tmp_path):
 def test_check_lines_for_plugins_version_control(tmp_path):
     pdir = tmp_path / 'plugins'
     (pdir / 'a' / '.git').mkdir(parents=True)
-    (pdir / 'b' / '.hg').mkdir(parents=True)
+    (pdir / 'b' / '.svn').mkdir(parents=True)
     decls = [{'source': 'github:me/a', 'ref': None, 'vcs': 'hg'},        # contradicted by its copy
-             {'source': 'github:me/b', 'ref': None, 'primary': True},    # a Mercurial copy
+             {'source': 'github:me/b', 'ref': None, 'primary': True},    # a Subversion copy
              {'source': 'https://example.org/c', 'ref': None, 'vcs': 'bzr'},
              {'source': 'svn://example.org/d', 'ref': None}]
     lines = plugins.vcs_warnings(pdir, decls)
     assert lines[0] == ('plugin a: `vcs: hg`, but its synced copy is a git checkout — configsys goes '
                         'by the checkout')
-    assert lines[1] == ("plugin b: configsys can't drive Mercurial repositories yet, so it is not "
+    assert lines[1] == ("plugin b: configsys can't drive Subversion repositories yet, so it is not "
                         "synced or committed to")
     assert lines[2].startswith("plugin c: `vcs: bzr` isn't a version-control system configsys knows")
     assert lines[3] == "plugin d: configsys can't drive Subversion repositories yet, so it is not synced"
@@ -154,9 +166,9 @@ def test_check_lines_for_plugins_version_control(tmp_path):
 
 
 def test_a_copy_configsys_cant_inspect_counts_as_work(tmp_path):
-    (tmp_path / '.hg').mkdir()
+    (tmp_path / '.svn').mkdir()
     assert primarygit.local_work(tmp_path) == [
-        "it is a Mercurial checkout configsys can't inspect yet, so whatever it holds counts as work"]
+        "it is a Subversion checkout configsys can't inspect yet, so whatever it holds counts as work"]
 
 
 def test_the_setting_reads_and_check_flags_unknown_names(tmp_path, capsys):

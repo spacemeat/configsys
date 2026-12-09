@@ -136,8 +136,9 @@ other value is likewise refused, warned about, and read as the default.
 - **`vcs-preference`** (list, uniform; default `[ git jj hg fossil svn p4 cvs ]`): the order of
   version-control systems configsys prefers. It decides which system drives a checkout that holds
   two (a jj repository with a `.git` beside it), and which one clones a plugin source that names
-  none. Only systems configsys can drive are picked this way (so far, git); a list needn't name every
-  system, and the rest follow in the default order.
+  none, and which one `plugin init` makes your new plugin's repository in. Only systems configsys can
+  drive are picked this way (git, jj, hg and fossil); a list needn't name every system, and the rest
+  follow in the default order.
 - **`disabled-drivers`** (list of via names, machine; default none): turns install methods off on
   this machine. Their bindings stop matching, like a false `when:`, so a `suggests:` that needs one
   is skipped and a `requires:` that needs one is an error. Naming this OS's package manager (`apt`,
@@ -357,7 +358,8 @@ plugins: [
 ```
 
 - **`source:`** is `github:owner/repo`, `gitlab:owner/repo`, any git URL, an ssh source, a `file:`
-  URL, or a local path (which must be a git repository; configsys clones it). A source containing a
+  URL, or a local path (a git, Mercurial or Jujutsu repository, or a Fossil repository file;
+  configsys clones it). A source containing a
   colon must be quoted.
 - **`ref:`** is a tag, commit or branch. A tag or commit checks out exactly that; a branch follows
   the remote tip; no `ref:` follows the default branch.
@@ -365,8 +367,9 @@ plugins: [
   `svn`, `p4` or `cvs`. Usually you don't need it. An existing checkout says what it is, and so does
   a source written as `<system>+<url>` (`hg+https://example.org/repo`) or in a system's own scheme
   (`svn://…`, `svn+ssh://…`, `:pserver:…`). A `github:` / `gitlab:` / `git@…` / `….git` source is git
-  (or jj, if you prefer it). Any other source goes to the first system in `vcs-preference`. Only git
-  can be synced so far; a source of another system is reported, not synced. `configsys check` warns
+  (or jj, if you prefer it). Any other source goes to the first system in `vcs-preference`. git, jj,
+  hg and fossil are synced; a source of another system (svn, p4, cvs — not yet) is reported, not
+  synced. `configsys check` warns
   when `vcs:` disagrees with the checkout already on disk.
 - **`sha256:`** (optional) pins the plugin's exact content; a mismatch quarantines it.
 - **`primary: true`** makes it your primary plugin (only one; `configsys plugin bless <source>`

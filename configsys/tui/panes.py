@@ -870,7 +870,8 @@ class PluginScreen:
                     return
                 key = plugins.dir_name(r['source'])
                 try:
-                    ref, _kind = plugins.latest_ref(self.ctx.runner, r['source'])
+                    ref, _kind = plugins.latest_ref(self.ctx.runner, r['source'],
+                                                    self.ctx.paths.plugins_dir / key)
                     self.remote[key] = ref               # str, or None if unreachable / no ref
                 except Exception:                        # noqa: BLE001 — never let it crash
                     self.remote[key] = None

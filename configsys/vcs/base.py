@@ -77,11 +77,34 @@ class System:
             return source[len(self.name) + 1:]
         return source
 
+    def executable(self):
+        '''Where the tool is: on PATH, else in Homebrew's bin, else where configsys's own install of
+        its component put it (`<app dir>/<component>[/bin]` — a release tarball isn't on PATH until
+        your shell's glue runs). None when it's nowhere.'''
+        found = shutil.which(self.tool)
+        if found:
+            return found
+        dirs = []
+        try:
+            from ..drivers.brew import brew_prefix
+            prefix = brew_prefix(_TOOL_HOME[0])
+            if prefix:
+                dirs.append(Path(prefix) / 'bin')
+        except Exception:                              # noqa: BLE001 — no brew driver: no brew dir
+            pass
+        if _TOOL_HOME[1]:
+            dirs += [Path(_TOOL_HOME[1]) / self.component, Path(_TOOL_HOME[1]) / self.component / 'bin']
+        for d in dirs:
+            cand = d / self.tool
+            if cand.is_file() and os.access(cand, os.X_OK):
+                return str(cand)
+        return None
+
     def installed(self):
-        return shutil.which(self.tool) is not None
+        return self.executable() is not None
 
     def missing(self):
-        '''One sentence when the tool isn't on PATH (naming the component that installs it), else None.'''
+        '''One sentence when the tool can't be found (naming the component that installs it), else None.'''
         if self.installed():
             return None
         return (f"{self.label} (`{self.tool}`) isn't installed — `configsys install {self.component}`, "
@@ -107,8 +130,33 @@ SYSTEMS = {s.name: s for s in (
 DEFAULT_PREFERENCE = ('git', 'jj', 'hg', 'fossil', 'svn', 'p4', 'cvs')
 
 
+_PREFERENCE = [None]                                   # the loaded config's vcs-preference:
+_TOOL_HOME = [None, None]                              # (configsys's home, its app dir), from Context
+
+
+def use_tool_dirs(home, app_dir):
+    '''Where `System.executable` looks past PATH: configsys's home (for `~/.linuxbrew`) and its app
+    dir (set when the config loads).'''
+    _TOOL_HOME[:] = [home, app_dir]
+
+
+def exe(name):
+    '''The command to run system `name`'s tool by: its full path when it isn't on PATH.'''
+    s = SYSTEMS[name]
+    return s.executable() or s.tool
+
+
+def use_preference(preference):
+    '''The `vcs-preference:` every lookup not handed one uses (set when the config loads), so a
+    colocated checkout (jj over git) reads as the same system everywhere.'''
+    _PREFERENCE[0] = list(preference) if preference else None
+
+
 def preference_order(preference=None):
-    '''Every known system, `preference` first (unknown names skipped), then the default order.'''
+    '''Every known system, `preference` (else the loaded config's) first (unknown names skipped),
+    then the default order.'''
+    if preference is None:
+        preference = _PREFERENCE[0]
     seen = []
     for n in list(preference or ()) + list(DEFAULT_PREFERENCE):
         if n in SYSTEMS and n not in seen:
@@ -148,6 +196,24 @@ def _git_hosted(source):
             or source.rstrip('/').endswith('.git'))
 
 
+def _fossil_file(path):
+    '''Is `path` a Fossil repository file (an SQLite database holding Fossil's tables)?'''
+    import sqlite3
+    from urllib.parse import quote
+    try:
+        with open(path, 'rb') as f:
+            if f.read(16) != b'SQLite format 3\0':
+                return False
+        db = sqlite3.connect(f'file:{quote(str(path))}?mode=ro&immutable=1', uri=True)
+        try:
+            names = {r[0] for r in db.execute("select name from sqlite_master where type = 'table'")}
+        finally:
+            db.close()
+    except (OSError, sqlite3.Error):
+        return False
+    return {'blob', 'delta', 'rcvfrom', 'plink'} <= names
+
+
 def for_source(source, declared=None, preference=None, local_path=None):
     '''(system name, how it was decided) for a source not cloned yet (or being re-cloned). `declared`
     is the plugins entry's `vcs:`; `local_path` the directory a local-path source names. `how` is
@@ -161,6 +227,8 @@ def for_source(source, declared=None, preference=None, local_path=None):
         found = detect(local_path, preference)
         if found:
             return found, 'checkout'
+        if _fossil_file(local_path):
+            return 'fossil', 'checkout'                # a Fossil repository is one file
     order = [n for n in preference_order(preference) if driven(n)] or ['git']
     if _git_hosted(source):
         return next((n for n in order if n == 'git' or SYSTEMS[n].speaks_git), 'git'), 'git-hosted'
@@ -176,10 +244,115 @@ def unsupported(name):
     return None
 
 
+class Result:
+    '''One run of a version-control tool: `out` is the raw bytes; `stdout` decodes them losslessly
+    (surrogateescape, so a non-UTF-8 name round-trips through `os.fsencode`).'''
+
+    def __init__(self, returncode, out, err):
+        self.returncode, self.out = returncode, out or b''
+        self.stdout = self.out.decode('utf-8', 'surrogateescape')
+        self.stderr = (err or b'').decode('utf-8', 'replace')
+
+    @property
+    def ok(self):
+        return self.returncode == 0
+
+
+def err(r, most=160):
+    '''What a failed run said, trimmed for a one-line note.'''
+    return ((r.stderr or r.stdout or '') if r is not None else '').strip()[:most]
+
+
+def is_bytecode(path):
+    '''A status path (bytes) that is Python bytecode: under a `__pycache__/` dir, or *.pyc —
+    importing a code plugin can leave some, and it is nobody's work.'''
+    return path.endswith(b'.pyc') or b'__pycache__' in path.rstrip(b'/').split(b'/')
+
+
+def run(argv, *, cwd=None, env=None, input=None):
+    '''Run a tool directly (argv, never a shell) -> Result. stdin is closed unless `input` is given.'''
+    import subprocess
+    try:
+        cp = subprocess.run(argv, input=input, capture_output=True, env=env, cwd=cwd,
+                            stdin=subprocess.DEVNULL if input is None else None)
+    except OSError as e:                               # the tool vanished: a failed run, never a crash
+        return Result(127, b'', str(e).encode())
+    return Result(cp.returncode, cp.stdout, cp.stderr)
+
+
+class Combine:
+    '''One combine of the primary's own changes with what its remote brought in (`plugin push`), as a
+    backend runs it — `primarygit._combine` drives it and asks the questions. The steps, in order:
+    `set_aside()` your uncommitted edits; `replay()`; for each conflicted path `stage(n, path)` (1 the
+    common base, 2 this machine's, 3 the other machine's) and one of `take` / `write` / `mark`; then
+    `finish(message)`; on any way out that isn't a combined result `restore(head)`; always
+    `bring_back()` the edits and `cleanup()`. `notes` is the file the structural `.hu` merge appends
+    what's worth telling you to (primarygit._driver_notes reads it).'''
+
+    def __init__(self, repo, upstream):
+        self.repo, self.upstream = repo, upstream
+        self.notes = None
+
+    def set_aside(self):
+        '''Put your uncommitted edits aside. False = couldn't (nothing was combined).'''
+        return True
+
+    def replay(self):
+        '''Combine. -> (status, conflicted paths, what the tool said): 'clean' (combined, nothing more
+        to do), 'conflicts' (a combine in progress: settle each path, then finish — the list may be
+        empty), 'failed' (nothing combined; the caller restores).'''
+        raise NotImplementedError
+
+    def type_renames(self, conflicted):
+        '''{parked name: path} for paths whose TYPE differs between the sides (git only), else {}.'''
+        return {}
+
+    def type_kinds(self, path, twin):
+        '''(base kind, mine kind, theirs kind) of a type-change pair, or None.'''
+        return None
+
+    def keep_type(self, path, twin, side):
+        return False
+
+    def stage(self, n, path):
+        '''The bytes of conflicted `path` on side `n` (1 base, 2 mine, 3 theirs), or None (absent).'''
+        raise NotImplementedError
+
+    def take(self, path, side):
+        '''Settle `path` toward `side` ('ours' | 'theirs'): changes that don't overlap come from both
+        sides; where they overlap, `side` wins; a side that deleted it deletes it.'''
+        raise NotImplementedError
+
+    def write(self, path, data):
+        '''Settle `path` as exactly `data` (bytes).'''
+        raise NotImplementedError
+
+    def mark(self, path):
+        '''`path` was settled by hand (edited in place): take it as it is now.'''
+        raise NotImplementedError
+
+    def finish(self, message):
+        '''Record the combined result. -> Result.'''
+        raise NotImplementedError
+
+    def restore(self, head):
+        '''Undo whatever the combine did: no half-done operation left, the checkout back at `head`.'''
+        raise NotImplementedError
+
+    def bring_back(self):
+        '''Bring the set-aside edits back. None when they're back (or there were none), else where they
+        are kept and the command that brings them back ("in git's stash — `git -C … stash pop`").'''
+        return None
+
+    def cleanup(self):
+        pass
+
+
 class Vcs:
     '''The repository half of one version-control system, bound to the checkout at `root`.'''
 
     name = ''                 # the `vcs:` value (`git`)
+    label = ''                # what people call it (`git`, `Mercurial`)
     tool = ''                 # the executable (`git`)
     component = ''            # the catalog component that installs it (`git`, `mercurial`)
     markers = ()              # entries in a checkout's root that say this system drives it
@@ -266,6 +439,213 @@ class Vcs:
         system can't tell (fail closed).'''
         return False
 
+    def signatures(self, base, tip):
+        '''[(good, 'short subject')] for each revision `tip` has that `base` lacks (every one when
+        `base` is None), newest first; None when it can't be read. A system that can't verify
+        signatures reports every one as not good (fail closed).'''
+        lines = self.log_lines(base, tip)
+        return None if lines is None else [(False, ln) for ln in lines]
+
+    # -- the primary's flows: its remote, history, push, combine, undo (primarygit) -------------------
+    # A revision is an opaque string this backend reads back (`origin/main`, a hash, a revset).
+
+    def tracking(self, branch):
+        '''The revision naming the remote's tip of `branch` as of the last fetch (it may not exist —
+        `has_ref` says).'''
+        raise NotImplementedError
+
+    def remote_default_branch(self):
+        '''The remote's default branch (as of the last fetch), or ''.'''
+        return ''
+
+    def count_head(self):
+        '''How many revisions the checkout's history holds (all of them go out on a first push).'''
+        raise NotImplementedError
+
+    def local_ids(self, upstream):
+        '''The ids of the revisions here that `upstream` lacks (all of them when it's None).'''
+        raise NotImplementedError
+
+    def log_entries(self, n):
+        '''[(id, short id, date YYYY-MM-DD, (parent ids…), subject, body, (files…))] for the last `n`
+        revisions of the checkout's history, newest first; a merge lists no files.'''
+        raise NotImplementedError
+
+    def log_lines(self, base, tip=None):
+        '''['<short id> <subject>'] for the revisions `tip` (None: the checkout's) has that `base`
+        lacks (all of them when `base` is None), newest first; [] when it can't be read.'''
+        raise NotImplementedError
+
+    def outgoing_files(self, upstream):
+        '''The paths a push would change on `upstream` (every tracked path when it's None).'''
+        raise NotImplementedError
+
+    def added_files(self, rev):
+        '''The paths revision `rev` added.'''
+        raise NotImplementedError
+
+    def show(self, rev, path):
+        '''The bytes of `path` at revision `rev` (None: nothing), or None when absent there.'''
+        raise NotImplementedError
+
+    def staged(self):
+        '''Changes staged by hand (a system with an index), else ''.'''
+        return ''
+
+    def resolve(self, rev):
+        '''The full id of revision `rev`, or None.'''
+        raise NotImplementedError
+
+    def merge_base(self, a, b):
+        '''Where `a` and `b` last agreed, or None (no common history).'''
+        raise NotImplementedError
+
+    def count_between(self, base, tip):
+        '''How many revisions `tip` has that `base` lacks.'''
+        raise NotImplementedError
+
+    def diff(self, a, b=None):
+        '''A git-style unified diff (`diff --git a/x b/x`, `new file` / `deleted file` lines) from
+        revision `a` (None: nothing) to `b` (None: the working files), as bytes; None if it failed.'''
+        raise NotImplementedError
+
+    def untracked(self):
+        '''The untracked, not-ignored paths (bytecode aside).'''
+        raise NotImplementedError
+
+    def local_only_lines(self):
+        '''['<short id> <subject>'] for revisions here that no remote (nor tag) has.'''
+        raise NotImplementedError
+
+    def switch_branch(self, target):
+        '''Follow `target` (the remote's, as fetched): (ok, why).'''
+        raise NotImplementedError
+
+    def detach(self, rev):
+        '''Put the checkout back at `rev`, following no branch.'''
+        raise NotImplementedError
+
+    def push(self, branch, interactive):
+        '''Publish the checkout's history to `branch` on its remote. -> Result.'''
+        raise NotImplementedError
+
+    def set_upstream(self, branch):
+        '''After a first push: the checkout tracks `branch` on its remote.'''
+
+    def reset_keep(self, rev):
+        '''Move the checkout's branch back to `rev`, keeping uncommitted edits. -> Result.'''
+        raise NotImplementedError
+
+    def drop_head(self):
+        '''Drop the newest revision (never pushed), keeping uncommitted edits. -> Result.'''
+        raise NotImplementedError
+
+    def revert(self, rev, subject, body):
+        '''Take back revision `rev` with a new one. -> (ok, why, where it failed: 'conflict' |
+        'commit' | None).'''
+        raise NotImplementedError
+
+    def combine(self, upstream):
+        '''A `Combine` of the checkout's history with `upstream`.'''
+        raise NotImplementedError
+
+    def discard(self, paths):
+        '''Throw away the uncommitted changes to `paths` (put them back as committed).'''
+        raise NotImplementedError
+
+    def diff_of(self, a, b, paths):
+        '''`diff` for a system without git's format: git-style text for `paths` from rev `a` (None:
+        nothing) to rev `b` (None: the working files), built from `show`.'''
+        import difflib
+        out = []
+        for path in sorted(paths):
+            old = self.show(a, path) if a else None
+            if b:
+                new = self.show(b, path)
+            else:
+                f = self.root / path
+                new = f.read_bytes() if f.is_file() else None
+            if old == new:
+                continue
+            head = [f'diff --git a/{path} b/{path}']
+            if old is None:
+                head.append('new file mode 100644')
+            elif new is None:
+                head.append('deleted file mode 100644')
+            if b'\0' in (old or b'')[:8000] or b'\0' in (new or b'')[:8000]:
+                out += head + [f'Binary files a/{path} and b/{path} differ']
+                continue
+            lines = difflib.unified_diff(
+                (old or b'').decode('utf-8', 'replace').splitlines(keepends=True),
+                (new or b'').decode('utf-8', 'replace').splitlines(keepends=True),
+                f'a/{path}' if old is not None else '/dev/null',
+                f'b/{path}' if new is not None else '/dev/null')
+            out += head + [ln.rstrip('\n') if ln.endswith('\n') else ln + '\n\\ No newline at end of file'
+                           for ln in lines]
+        return ('\n'.join(out) + '\n').encode('utf-8') if out else b''
+
+    def revert_by_merge(self, rev, parent, paths, subject, body):
+        '''`revert` for a system without a usable one: each of `paths` (what `rev` touched) goes back
+        to what it was at `parent`, merged (vcs.merge3) over whatever later commits did to it; one that
+        won't merge cleanly stops it all, nothing written ('conflict'). Committed by `commit_paths`.'''
+        from . import merge3
+        plan = {}
+        for path in paths:
+            before, after = self.show(parent, path), self.show(rev, path)
+            f = self.root / path
+            now = f.read_bytes() if f.is_file() else None
+            if now == before:
+                continue                               # already as it was
+            if now == after:
+                plan[path] = before                    # untouched since: put it back
+                continue
+            if None in (before, after, now):
+                return False, f'{path} changed again since', 'conflict'
+            rc, merged = merge3.merge(after, now, before)
+            if rc:
+                return False, f'{path} changed again since, on the same lines', 'conflict'
+            plan[path] = merged
+        if not plan:
+            return False, 'nothing left to take back', 'conflict'
+        for path, data in plan.items():
+            f = self.root / path
+            if data is None:
+                f.unlink()
+            else:
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_bytes(data)
+        ok, why = self.commit_paths(sorted(plan), subject, body)
+        if not ok:
+            self.discard(sorted(plan))
+            return False, why, 'commit'
+        return True, '', None
+
+    # -- the words for doing it by hand --------------------------------------------------------------
+
+    def abort_hint(self, busy):
+        '''The command that abandons an unfinished `busy` operation.'''
+        raise NotImplementedError
+
+    def identity_how(self):
+        '''How to give the tool an author name, as commands.'''
+        raise NotImplementedError
+
+    def recover_hint(self):
+        '''Where a dropped revision can still be found.'''
+        return ''
+
+    def reset_hint(self, rev):
+        '''The command that moves the checkout back to `rev` by hand.'''
+        raise NotImplementedError
+
+    def finish_by_hand(self, branch):
+        '''How to combine and push by hand after a stopped `plugin push`.'''
+        raise NotImplementedError
+
+    def signature_hint(self, base, tip):
+        '''The command that shows the signatures of the revisions `tip` has that `base` lacks.'''
+        return ''
+
 
 class VcsSync:
     '''The sync half of one version-control system: a checkout at `root` driven through `runner`
@@ -287,6 +667,19 @@ class VcsSync:
         '''Put the checkout at `ref` as the remote has it now. An outcome: 'ok' | 'failed' | 'kept'
         (local work stood in the way, untouched) | 'diverged' | 'ahead'.'''
         raise NotImplementedError
+
+    def set_origin(self, url):
+        '''Point the checkout at `url` for its next update. -> a result (ok) or None.'''
+        raise NotImplementedError
+
+    def set_origin_hint(self, url):
+        '''How to do `set_origin` by hand.'''
+        raise NotImplementedError
+
+    @staticmethod
+    def noninteractive_env():
+        '''The env for a background fetch: the tool never prompts.'''
+        return None
 
     def remote_tags(self, url, env=None):
         '''The remote's tag names, or None when it can't be read.'''

@@ -20,7 +20,7 @@ import subprocess
 from pathlib import Path
 
 from .base import (BRANCHES, HISTORY, LOCAL_COMMITS, MERGE_TOOL, REVIEW_DIFF, SIGNATURES,
-                   UNDO_AFTER_PUSH, Vcs, VcsSync)
+                   UNDO_AFTER_PUSH, Combine, Result, Vcs, VcsSync, err, is_bytecode)
 
 
 # git's repository-locating variables (`git rev-parse --local-env-vars`, as of git 2.34) — removed from
@@ -51,34 +51,15 @@ def _scrub(env, names):
     return {k: v for k, v in env.items() if k not in names}
 
 
-def _err(r, most=160):
-    '''What a failed git run said, trimmed for a one-line note.'''
-    return ((r.stderr or r.stdout or '') if r is not None else '').strip()[:most]
-
-
-class GitResult:
-    '''One git run: `out` is the raw bytes; `stdout` decodes them losslessly (surrogateescape, so
-    a non-UTF-8 name round-trips through `os.fsencode`).'''
-
-    def __init__(self, returncode, out, err):
-        self.returncode, self.out = returncode, out or b''
-        self.stdout = self.out.decode('utf-8', 'surrogateescape')
-        self.stderr = (err or b'').decode('utf-8', 'replace')
-
-    @property
-    def ok(self):
-        return self.returncode == 0
-
-
-def is_bytecode(path):
-    '''A git status path (bytes) that is Python bytecode: under a `__pycache__/` dir, or *.pyc.'''
-    return path.endswith(b'.pyc') or b'__pycache__' in path.rstrip(b'/').split(b'/')
+_err = err                                             # what a failed git run said, one line
+GitResult = Result                                     # one git run (base.Result)
 
 
 class Git(Vcs):
     '''The repository half of git: the one way configsys runs git directly in a checkout at `root`.'''
 
     name = 'git'
+    label = 'git'
     tool = 'git'
     component = 'git'
     markers = ('.git',)
@@ -266,6 +247,176 @@ class Git(Vcs):
         head = self.head()
         return bool(head) and self.signature(head) == 'G'
 
+    # -- the primary's flows (primarygit: push / combine / undo / log; review) ---------------------
+
+    def ro(self, *args):
+        '''A read-only git call: no optional locks (a diff must not refresh the index — under --pretend
+        nothing may change), paths as they are (no octal quoting).'''
+        return self.git('--no-optional-locks', '-c', 'core.quotepath=off', *args)
+
+    def tracking(self, branch):
+        return f'origin/{branch}'
+
+    def remote_default_branch(self):
+        head_ref = self.text('rev-parse', '--abbrev-ref', 'origin/HEAD')
+        return head_ref[len('origin/'):] if head_ref.startswith('origin/') else ''
+
+    def count_head(self):
+        return self.count('HEAD')
+
+    def local_ids(self, upstream):
+        return set((self.text('rev-list', 'HEAD', f'^{upstream}') if upstream
+                    else self.text('rev-list', 'HEAD')).split())
+
+    def log_entries(self, n):
+        '''ONE `git log` (primary-19: not a `diff-tree` per commit). With `-z` every record and file
+        name ends in NUL, which no commit message or file name can hold, and each file comes as a
+        `:<modes> <blobs> <status>` token then its name — so a header is any token in a token's place
+        that isn't one, and a body holding `\\x1e` / `\\x1f` (the old separators, remote-controlled)
+        splits nothing. Files as `diff-tree --root -r` listed them: a merge lists none. (No
+        `--no-abbrev`: it would make `%h` the full sha too; the raw lines' abbreviated blob ids are
+        never read.)'''
+        out = self.git('log', f'-n{int(n)}', '-z', '--raw', '--no-renames', '--root', '--no-show-signature',
+                       '--format=%H %h %as %P%n%s%n%b')
+        recs, toks, i = [], out.out.split(b'\0') if out.ok else [], 0
+        while i < len(toks):
+            tok = toks[i]
+            if recs and tok.lstrip(b'\n').startswith(b':'):     # one changed file: its raw line, its name
+                if i + 1 < len(toks) and toks[i + 1]:
+                    recs[-1][-1].append(os.fsdecode(toks[i + 1]))
+                i += 2
+                continue
+            i += 1
+            head, _nl, rest = tok.decode('utf-8', 'surrogateescape').lstrip('\n').partition('\n')
+            fields = head.split(' ')
+            if len(fields) < 3:                            # the trailing empty token
+                continue
+            subject, _nl, body = rest.partition('\n')
+            recs.append((fields[0], fields[1], fields[2], tuple(fields[3:]), subject, body, []))
+        return [r[:-1] + (tuple(r[-1]),) for r in recs]
+
+    def log_lines(self, base, tip=None):
+        tip = tip or 'HEAD'
+        r = self.ro('log', '--format=%h %s', *([f'{base}..{tip}'] if base else [tip]))
+        return [ln for ln in r.out.decode('utf-8', 'replace').splitlines() if ln.strip()] if r.ok else []
+
+    def local_only_lines(self):
+        r = self.ro('log', '--format=%h %s', 'HEAD', '--not', '--remotes', '--tags')
+        return [ln for ln in r.out.decode('utf-8', 'replace').splitlines() if ln.strip()] if r.ok else []
+
+    def signatures(self, base, tip):
+        r = self.git('log', '--format=%G? %h %s', *([f'{base}..{tip}'] if base else [tip]))
+        if not r.ok:
+            return None
+        return [(ln.startswith('G '), ln[2:]) for ln in r.stdout.splitlines() if ln.strip()]
+
+    def outgoing_files(self, upstream):
+        diff = (self.git('diff', '--name-only', '-z', f'{upstream}...HEAD') if upstream
+                else self.git('ls-tree', '-r', '--name-only', '-z', 'HEAD'))
+        return sorted(os.fsdecode(p) for p in diff.out.split(b'\0') if p) if diff.ok else []
+
+    def added_files(self, rev):
+        r = self.git('diff-tree', '--no-commit-id', '--name-only', '-r', '-z', '--diff-filter=A', rev)
+        return [os.fsdecode(p) for p in (r.out.split(b'\0') if r.ok else []) if p]
+
+    def show(self, rev, path):
+        if rev is None or rev == EMPTY_TREE:
+            return None
+        r = self.ro('show', f'{rev}:{path}')
+        return r.out if r.ok else None
+
+    def staged(self):
+        return self.text('diff', '--cached', '--name-only')
+
+    def resolve(self, rev):
+        r = self.ro('rev-parse', '--verify', '--quiet', f'{rev}^{{commit}}')
+        return r.out.decode().strip() if r.ok and r.out.strip() else None
+
+    def merge_base(self, a, b):
+        r = self.ro('merge-base', a, b)
+        return r.out.decode().strip() if r.ok and r.out.strip() else None
+
+    def count_between(self, base, tip):
+        r = self.ro('rev-list', '--count', tip, '--not', base)
+        try:
+            return int(r.out.decode().strip()) if r.ok else 0
+        except ValueError:
+            return 0
+
+    def diff(self, a, b=None):
+        r = self.ro('diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames',
+                    '--src-prefix=a/', '--dst-prefix=b/', a or EMPTY_TREE, *([b] if b else []))
+        return r.out if r.ok else None
+
+    def untracked(self):
+        r = self.ro('ls-files', '--others', '--exclude-standard', '-z')
+        return [os.fsdecode(p) for p in (r.out.split(b'\0') if r.ok else []) if p and not is_bytecode(p)]
+
+    def switch_branch(self, target):
+        co = self.git('checkout', '--quiet', target)
+        ff = self.git('merge', '--ff-only', '--quiet', f'origin/{target}') if co.ok else co
+        return co.ok and ff.ok, _err(ff)
+
+    def detach(self, rev):
+        self.git('checkout', '--quiet', '--detach', rev)
+
+    def push(self, branch, interactive):
+        return self.git('push', '--quiet', 'origin', f'HEAD:refs/heads/{branch}',
+                        env=self.network_env(interactive))
+
+    def set_upstream(self, branch):
+        self.git('branch', '--quiet', f'--set-upstream-to=origin/{branch}')
+
+    def reset_keep(self, rev):
+        return self.git('reset', '--keep', '--quiet', rev)
+
+    def drop_head(self):
+        return self.reset_keep('HEAD~1')
+
+    def revert(self, rev, subject, body):
+        r = self.git('revert', '--no-commit', rev)
+        if not r.ok:
+            self.git('revert', '--abort')
+            return False, _err(r), 'conflict'
+        c = self.git('commit', '--quiet', '--no-verify', '-m', subject, '-m', body)
+        if not c.ok:
+            self.git('revert', '--abort')
+            return False, _err(c), 'commit'
+        return True, '', None
+
+    def combine(self, upstream):
+        return GitCombine(self, upstream)
+
+    def discard(self, paths):
+        self.git('restore', '--source=HEAD', '--staged', '--worktree', paths=paths)
+
+    def abort_hint(self, busy):
+        return f'`git -C {self.root} {busy} --abort`'
+
+    def identity_how(self):
+        return '`git config --global user.name "Your Name"` and `user.email you@example.com`'
+
+    def recover_hint(self):
+        return f'`git -C {self.root} reflog` still has it'
+
+    def reset_hint(self, rev):
+        return f'`git -C {self.root} reset --keep {rev[:12]}`'
+
+    def finish_by_hand(self, branch):
+        return (f'`cd {self.root} && git pull --rebase origin {branch}`, settle the files git names, '
+                f'`git rebase --continue`, then `git push`')
+
+    def signature_hint(self, base, tip):
+        return f'`git -C {self.root} log --show-signature {base}..{tip}`'
+
+    def scratch(self):
+        '''configsys's scratch dir inside the git dir (a gitlink `.git` file — a worktree or submodule
+        primary — resolved by git), removed again when the combine ends.'''
+        gd = self.text('rev-parse', '--absolute-git-dir')
+        tmp = (Path(gd) if gd else self.root / '.git') / 'configsys-merge'
+        tmp.mkdir(exist_ok=True)
+        return tmp
+
     # -- configsys's own checkout ------------------------------------------------
 
     @staticmethod
@@ -305,6 +456,224 @@ class Git(Vcs):
             argv.append(f'--marker-size={marker_size}')
         r = subprocess.run(argv + [mine, base, theirs], capture_output=True)
         return r.returncode, r.stdout
+
+
+def humerge_command(notes, args):
+    '''The shell command a tool runs for the structural `.hu` merge: `humerge.main` with git's argv
+    protocol (notes file, then base / mine / theirs / path / marker size — `args`, as the tool spells
+    its placeholders). The tool runs it from the top of the checkout, and `python -m` would put that
+    directory first on sys.path — so a `subprocess.py` or `configsys/` committed to the primary by
+    whoever can push to its remote would run as you. Isolated mode (-I: no cwd, no PYTHON* env, no
+    user site) plus an explicit path to this configsys keeps every import ours.'''
+    import sys
+    pkg = str(Path(__file__).resolve().parent.parent.parent)
+    boot = (f'import sys; sys.path.insert(0, {pkg!r}); from configsys.humerge import main; '
+            f'sys.exit(main(sys.argv[1:]))')
+    return f'{shlex.quote(sys.executable)} -I -c {shlex.quote(boot)} {shlex.quote(str(notes))} {args}'
+
+
+_KINDS = {'120000': 'link', '160000': 'submodule', '040000': 'folder'}
+
+
+def _kind(entry):
+    return _KINDS.get(entry[0], 'file') if entry else None
+
+
+class GitCombine(Combine):
+    '''A combine in git: your edits in a stash (made and dropped by identity); a rebase onto the
+    remote with `humerge` as `*.hu`'s merge driver for that one command; on a conflict the rebase is
+    backed out and the two sides merged (`--no-ff --no-commit`) for the questions.'''
+
+    def __init__(self, repo, upstream):
+        super().__init__(repo, upstream)
+        self.stashed = None                            # the stash COMMIT we made (never stash@{0})
+        self.tmp = repo.scratch()
+        self.opts, self.notes = self._merge_driver()
+        self._entries = {}
+
+    def _merge_driver(self):
+        '''(git -c options, notes file) that make `humerge` git's merge driver for `*.hu` for one
+        command — nothing is configured permanently. The attributes file carries your own global one
+        along.'''
+        repo = self.repo
+        attrs = self.tmp / 'attributes'
+        own = repo.text('config', '--path', 'core.attributesFile')
+        own = Path(own) if own else \
+            Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'git' / 'attributes'
+        try:
+            prior = own.read_text(encoding='utf-8') if own.is_file() else ''
+        except OSError:
+            prior = ''
+        attrs.write_text(prior + ('\n' if prior and not prior.endswith('\n') else '')
+                         + '*.hu merge=configsys\n', encoding='utf-8')
+        notes = self.tmp / 'notes'
+        notes.write_text('', encoding='utf-8')
+        command = humerge_command(notes, '%O %A %B %P %L')
+        return ['-c', 'merge.configsys.name=configsys .hu merge', '-c', f'merge.configsys.driver={command}',
+                '-c', f'core.attributesFile={attrs}'], notes
+
+    def _stash_top(self):
+        r = self.repo.git('rev-parse', '-q', '--verify', 'refs/stash')
+        return r.stdout.strip() if r.ok else None
+
+    def set_aside(self):
+        repo = self.repo
+        if not repo.dirty():
+            return True
+        before = self._stash_top()
+        if not repo.git('stash', 'push', '--include-untracked', '--quiet', '-m', 'configsys plugin push').ok:
+            return False
+        after = self._stash_top()
+        # a "dirty" tree git can't stash (a submodule with untracked content: ` M sub`, exit 0, nothing
+        # saved) made no entry — popping stash@{0} then applied and dropped YOUR older stash (A13 /
+        # primary-06)
+        self.stashed = after if after and after != before else None
+        return True
+
+    def replay(self):
+        repo = self.repo
+        rebased = repo.git(*self.opts, 'rebase', '--quiet', self.upstream)
+        if rebased.ok:
+            return 'clean', [], ''
+        conflicted = repo.unmerged()
+        repo.git('rebase', '--abort')
+        self.notes.write_text('', encoding='utf-8')     # the rebase's notes: it was backed out
+        if not conflicted:
+            return 'failed', [], _err(rebased)
+        merged = repo.git(*self.opts, 'merge', '--no-ff', '--no-commit', '--quiet', self.upstream)
+        conflicted = repo.unmerged() if not merged.ok else []
+        if not merged.ok and not conflicted:
+            return 'failed', [], _err(merged)
+        return 'conflicts', conflicted, ''
+
+    def type_renames(self, conflicted):
+        '''{`x~<side>`: x} for the files git renamed because the two sides gave `x` different types —
+        a file on one, a symlink or submodule on the other ("CONFLICT (distinct types)", `x` conflicted
+        too), or a folder ("file/directory": `x` is the other side's folder, merged cleanly). git keeps
+        one side under `x` and parks the other under `x~HEAD` / `x~<branch>` (a `/` in the branch
+        spelled `_`). Only THAT suffix counts, and only when the two sides' kinds really differ — a real
+        `config~` editor backup conflicting beside `config` is an ordinary file conflict (B17 /
+        primary-09).'''
+        repo, upstream = self.repo, self.upstream
+        names = set(conflicted)
+        sides = {'HEAD'}
+        if upstream:
+            sides |= {upstream, upstream.replace('/', '_')}
+        out = {}
+        for p in conflicted:
+            x, _sep, suffix = p.rpartition('~')
+            if not x or suffix not in sides:
+                continue
+            folder = (repo.root / x).is_dir() and not (repo.root / x).is_symlink()
+            if not (x in names or folder):
+                continue
+            if not folder:
+                ents = repo.unmerged_entries([x, p])
+                kinds = {_kind(e) for side in ents.values() for k, e in side.items() if k in (2, 3) and e}
+                if len(kinds) < 2:                     # same kind on both sides: not a type change
+                    continue
+            out[p] = x
+        return out
+
+    def _sides(self, path, twin):
+        entries = self.repo.unmerged_entries([path, twin])
+        stage = lambda k: entries.get(path, {}).get(k) or entries.get(twin, {}).get(k)   # noqa: E731
+        base, mine, theirs = stage(1), stage(2), stage(3)
+        folder = path not in entries and (self.repo.root / path).is_dir()
+        if folder:                                     # one side's folder sits at `path`
+            mine, theirs = mine or ('040000', None), theirs or ('040000', None)
+        return base, mine, theirs, folder
+
+    def type_kinds(self, path, twin):
+        base, mine, theirs, _folder = self._sides(path, twin)
+        if _kind(mine) is None or _kind(theirs) is None:   # not the shape git leaves for distinct types
+            return None
+        return _kind(base), _kind(mine), _kind(theirs)
+
+    def keep_type(self, path, twin, side):
+        '''Put `side`'s entry — its type included — back at `path`, with `twin` gone.'''
+        repo = self.repo
+        _base, mine, theirs, folder = self._sides(path, twin)
+        keep = {'mine': mine, 'theirs': theirs}.get(side)
+        if keep is None:
+            return False
+        if folder and keep[0] == '040000':             # keep the folder: drop the parked file
+            repo.git('rm', '--quiet', '-f', '--ignore-unmatch', paths=[twin])
+            return True
+        if folder:                                     # keep the file: the folder's tracked files go
+            repo.git('rm', '-r', '--quiet', '-f', '--ignore-unmatch', paths=[path])
+        repo.git('rm', '--quiet', '--cached', '-f', '--ignore-unmatch', paths=[path, twin])
+        for p in (twin, path):                         # only the two names git wrote — never a folder
+            f = repo.root / p
+            if f.is_symlink() or f.is_file():
+                f.unlink()
+        repo.git('update-index', '--add', '--cacheinfo', f'{keep[0]},{keep[1]},{path}')
+        repo.git('checkout-index', '--force', '--', path)
+        return True
+
+    def stage(self, n, path):
+        return self.repo.stage(n, path)
+
+    def take(self, path, side):
+        repo = self.repo
+        base, mine, theirs = (repo.stage(n, path) for n in (1, 2, 3))
+        keep = mine if side == 'ours' else theirs
+        if keep is None:
+            repo.git('rm', '--quiet', paths=[path])
+            return
+        if base is not None and mine is not None and theirs is not None:
+            for n, data in (('base', base), ('mine', mine), ('theirs', theirs)):
+                (self.tmp / n).write_bytes(data)
+            merged = repo.git('merge-file', '-p', f'--{side}', str(self.tmp / 'mine'), str(self.tmp / 'base'),
+                              str(self.tmp / 'theirs'))
+            if merged.ok:                              # with --ours/--theirs no conflict is left
+                (repo.root / path).write_bytes(merged.out)
+                repo.git('add', paths=[path])
+                return
+        repo.git('checkout', f'--{side}', paths=[path])
+        repo.git('add', paths=[path])
+
+    def write(self, path, data):
+        (self.repo.root / path).write_bytes(data)
+        self.repo.git('add', paths=[path])
+
+    def mark(self, path):
+        self.repo.git('add', '-A', paths=[path])
+
+    def finish(self, message):
+        return self.repo.git('commit', '--quiet', '--no-edit', '-m', message)
+
+    def restore(self, head):
+        '''Undo a half-done rebase / merge and put HEAD (and the tree) back at `head`. Your own
+        uncommitted edits are in the stash by now, and an ignored file the remote now tracks was moved
+        aside by push (_set_aside) — the reset would delete it as "not in HEAD" otherwise.'''
+        repo = self.repo
+        busy = repo.in_progress()
+        if busy in ('rebase', 'merge'):
+            repo.git(busy, '--abort')
+        if repo.text('rev-parse', 'HEAD') != head or repo.dirty():
+            repo.git('reset', '--hard', '--quiet', head)
+
+    def bring_back(self):
+        '''Bring your set-aside edits back — the stash commit `set_aside` made, by identity. If they
+        don't apply cleanly, the tree is reset to the committed result (no conflict markers left lying
+        around) and they stay safe in the stash.'''
+        repo, stashed = self.repo, self.stashed
+        if not stashed:
+            return None
+        self.stashed = None
+        if repo.git('stash', 'apply', '--quiet', stashed).ok:
+            listing = repo.git('stash', 'list', '--format=%H')
+            shas = listing.stdout.split() if listing.ok else []
+            if stashed in shas:                        # drop exactly that entry, wherever it sits
+                repo.git('stash', 'drop', '--quiet', f'stash@{{{shas.index(stashed)}}}')
+            return None
+        repo.git('reset', '--hard', '--quiet')
+        return f'in git\'s stash — `git -C {repo.root} stash pop`'
+
+    def cleanup(self):
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
 
 
 # -- the sync half ---------------------------------------------------------------------------------
@@ -363,6 +732,7 @@ class GitSync(VcsSync):
     '''The sync half of git: a checkout at `root` driven through the runner.'''
 
     vcs_class = Git
+    noninteractive_env = staticmethod(lambda: noninteractive_env())
 
     @property
     def dq(self):
@@ -392,6 +762,9 @@ class GitSync(VcsSync):
 
     def set_push_url(self, url):
         return self._git(f'remote set-url --push origin {shlex.quote(url)}', capture=True)
+
+    def set_origin_hint(self, url):
+        return f'git -C {self.root} remote set-url origin {url}'
 
     def set_origin(self, url):
         '''Point (or add) `origin` at `url`.'''

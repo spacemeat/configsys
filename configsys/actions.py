@@ -1864,7 +1864,8 @@ def plugin_update(ctx, ident, ref=None, *, pin=False, latest=False):
         latest = False
         latest_note = ' (your primary follows its branch)'
     if latest:
-        ref, kind = plugins.latest_ref(ctx.runner, target['source'])
+        ref, kind = plugins.latest_ref(
+            ctx.runner, target['source'], ctx.paths.plugins_dir / plugins.dir_name(target['source']))
         if ref is None:
             return False, (f'could not resolve --latest for {target["source"]} — no version tags '
                            f'and no main/master branch (unreachable or private?)'), []
@@ -2151,7 +2152,7 @@ def plugin_review(ctx, decl, row, remote, *, fetch=True):
     pdir = Path(ctx.paths.plugins_dir) / plugins.dir_name(decl['source'])
     locked = bool(row.get('locked'))
     if kind == 'primary':
-        if primarygit.Git.holds(pdir) and primarygit.PrimaryRepo(pdir).branch():
+        if primarygit.on_branch(pdir, ctx):
             stale = fetch and not getattr(ctx.runner, 'pretend', False) and not primarygit.fetch(ctx)
             return review.primary(pdir, locked=locked, stale=stale)
         if not remote:                               # pinned to a tag: like any synced plugin

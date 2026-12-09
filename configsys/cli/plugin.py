@@ -19,12 +19,17 @@ def _fmt_conflict(kind, name, dirs):
 
 
 def _git_init_commit(ctx, d, msg):
-    '''git init + add + commit in `d` (via the runner, so --pretend prints). Non-fatal: a failed
-    commit (e.g. no git identity configured) leaves the repo + files in place — reported.'''
-    from ..vcs.git import GitSync
-    r = GitSync(d, ctx.runner).init_commit(msg)
+    '''A new repository in `d` with everything in it committed (via the runner, so --pretend
+    prints), in the first system of `vcs-preference:` configsys drives (git by default). Non-fatal: a
+    failed commit (e.g. no identity configured) leaves the repo + files in place — reported.'''
+    from .. import vcs
+    pref = primarygit._preference(ctx)
+    system = next(n for n in vcs.base.preference_order(pref) + ['git'] if n in vcs.BACKENDS)
+    cls = vcs.BACKENDS[system]
+    r = cls.sync_class(d, ctx.runner).init_commit(msg)
     if r is not None and not r.ok:
-        print('  note: git commit skipped — set git user.name/email, then commit in the plugin dir')
+        print(f'  note: {cls.label} commit skipped — set your {cls.label} identity '
+              f'({cls(d).identity_how()}), then commit in the plugin dir')
 
 
 def _sweep_glue_to_primary(ctx, plug, dry_run, force):
@@ -306,10 +311,10 @@ def _retarget_clone(ctx, old_dir, new_source):
     fetch`es an existing clone, so without this it would keep pulling the OLD remote. Sets (or adds)
     `origin` to the new clone URL via the runner. Leaves the dir alone when the new source isn't
     git-transported, is the clone itself (locally authored), or syncs into a different dir.'''
-    from .. import plugins
-    from ..vcs.git import Git, GitSync
+    from .. import plugins, vcs
     pdir = ctx.paths.plugins_dir / old_dir
-    if not Git.holds(pdir):
+    system = vcs.detect(pdir)
+    if system not in vcs.BACKENDS:
         return
     if plugins.dir_name(new_source) != old_dir:
         print(f'configsys: note — {new_source} syncs into {plugins.dir_name(new_source)}/; the old '
@@ -319,11 +324,12 @@ def _retarget_clone(ctx, old_dir, new_source):
         return                                         # a registered transport materializes it
     if plugins.is_local_authored(new_source, pdir):
         return                                         # the source IS this dir — nothing to fetch
-    r = GitSync(pdir, ctx.runner).set_origin(plugins.clone_url(new_source))
+    url = plugins._tool_url(system, new_source)
+    sync = plugins._sync_half(ctx.runner, pdir, system)
+    r = sync.set_origin(url)
     if r is not None and not r.ok:
         print(f'configsys: warning — could not point {pdir} at the new source; sync may still fetch '
-              f'the old remote (fix: git -C {pdir} remote set-url origin {plugins.source_url(new_source)})',
-              file=sys.stderr)
+              f'the old remote (fix: {sync.set_origin_hint(url)})', file=sys.stderr)
         return
     plugins.set_push_remote(ctx.runner, pdir, new_source)   # ssh push url for a github:/gitlab: source
     print(f'configsys: retargeted the synced clone\'s origin -> {plugins.source_url(new_source)}')
@@ -349,10 +355,11 @@ def cmd_plugin_diff(ctx, args, eff):
         return 1
     row = plugins.status(ctx.paths.plugins_dir, [target], lock_file=ctx.paths.plugin_lock_file)[0]
     pdir = ctx.paths.plugins_dir / plugins.dir_name(target['source'])
-    on_branch = bool(row.get('primary') and primarygit.Git.holds(pdir) and primarygit.PrimaryRepo(pdir).branch())
+    on_branch = bool(row.get('primary') and primarygit.on_branch(pdir, ctx))
     remote = args.to
     if not remote and not on_branch:                   # (a primary on its branch is compared with it)
-        remote, _kind = plugins.latest_ref(ctx.runner, target['source'])
+        remote, _kind = plugins.latest_ref(
+            ctx.runner, target['source'], ctx.paths.plugins_dir / plugins.dir_name(target['source']))
     kind, _base, to, what = actions.plugin_review_plan(row, remote)
     if kind is None:
         print(f'configsys: {row["name"]}: {what}')

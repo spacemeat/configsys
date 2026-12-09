@@ -1,6 +1,6 @@
 # VCS backends — git behind a `Vcs` class, plus hg, fossil, jj, svn, cvs and p4
 
-> **Status: IN PROGRESS** — decisions locked 2026-12-08; phases 0 (git behind `configsys/vcs/`) and 1 (detection, `vcs-preference:`, `vcs:`, jujutsu) done; phases 2–6 not started.
+> **Status: IN PROGRESS** — decisions locked 2026-12-08; phases 0 (git behind `configsys/vcs/`), 1 (detection, `vcs-preference:`, `vcs:`, jujutsu) and 2 (hg, jj, fossil — primary + plugin sync) done 2026-12-08; phases 3–6 not started.
 
 ## Goal
 
@@ -181,8 +181,35 @@ and plugins don't break.
    **Note for phase 2:** `System.installed()` asks PATH only, so a tarball-installed `jj` (aliased
    by its glue, not on PATH) reads as missing to configsys — look in the component's install
    location too.
-2. **Distributed backends:** hg, fossil, jj — full primary support (journal commits, push/combine
-   with the structural merge where the tool allows, undo, log, review) and plugin sync.
+2. **Distributed backends:** *(done)* hg, fossil, jj — full primary support (journal commits,
+   push/combine with the structural merge where the tool allows, undo, log, review) and plugin sync.
+   *As built:* primarygit's flows lifted behind contract methods (`Vcs`: `tracking`, `count_head`,
+   `local_ids`, `log_entries`, `log_lines`, `outgoing_files`, `added_files`, `show`, `resolve`,
+   `merge_base`, `count_between`, `diff`, `untracked`, `switch_branch`, `detach`, `push`,
+   `set_upstream`, `reset_keep`, `drop_head`, `revert`, `discard`, `combine`, and the hint methods
+   that name each tool's own commands) and a `Combine` object per backend (`set_aside` → `replay` →
+   per conflict `stage` + `take`/`write`/`mark` → `finish` | `restore` → `bring_back` → `cleanup`);
+   primarygit, review.py and plugins.py are backend-neutral (`primarygit._open`, `plugins._sync_half`).
+   Revisions are opaque strings in each backend's vocabulary. `vcs/hg.py`: the remote's tip is the
+   newest PUBLIC changeset; combine = `hg merge` (never rebase — it strips) with humerge wired as
+   the `*.hu` merge tool for that command, edits in a named shelve; drop = `debugstrip` (backup
+   bundle). `vcs/jj.py`: colocated clones of git remotes, a bookmark moved over each commit, the
+   remote tip `<bookmark>@origin`; combine = a merge commit (`jj new head remote`), restore =
+   `jj op restore`; drop = `abandon`. `vcs/fossil.py`: the repository file inside the checkout
+   (`.configsys.fossil`), autosync off, reads through `fossil sql --readonly`; the remote tip = the
+   newest check-in on the branch not in `unsent`; combine = `fossil merge` with edits in `fossil
+   stash` (delete-vs-change files, which `fossil merge` settles silently, are asked about); drop =
+   `purge` (graveyard). jj and fossil `.hu` conflicts are settled by primarygit's structural merge
+   from the three sides; `revert` without a usable native one = `Vcs.revert_by_merge`;
+   `Vcs.diff_of` builds git-style text where the tool has no git diff format. `vcs/merge3.py`: a
+   pure-Python diff3 for machines without git (humerge falls back to it). `vcs.use_preference` /
+   `vcs.use_tool_dirs` (set when the config loads) make every lookup see `vcs-preference:` and find a
+   tool off PATH (Homebrew's bin, `<app dir>/<component>`) — the phase-1 note's tarball jj. `plugin
+   init` uses the first driven system of `vcs-preference:`; a local Fossil repository FILE is
+   recognised as a fossil source. Signatures: none of the three is checked (`primary-verify:
+   signed` refuses them — fail closed). Tests: test/test_vcs_{hg,jj,fossil,merge3}.py (the same
+   primary scenarios per backend); hg runs on the host, jj and fossil in `test/run-vcs-in-podman.sh`
+   (Arch's packages: hg 7.2, jj 0.48, fossil 2.28; the host suite skips a tool it lacks).
 3. **Held changes + centralized backends:** `held.py`, then svn, cvs (decision 7's depth), p4
    (client management, `prepare_write`, pending changelist).
 4. **Upstream builds:** `vcs:` on source and go-install bindings (+ the `requires:` lint), using the
@@ -208,7 +235,8 @@ and plugins don't break.
 ## Parked
 
 - Hosting shorthands beyond github:/gitlab: (`sourcehut:`, `chiselapp:`).
-- A native jj merge-tool for `.hu` beyond `jj resolve --tool` (jj records conflicts in commits —
-  worth revisiting once phase 2 shows how it behaves).
+- A native jj merge-tool for `.hu` (`jj resolve --tool`): phase 2 settles jj's conflicted `.hu`
+  files in the merge commit's working copy with the structural merge from the three sides, which
+  works; a merge tool would only save the conflicted state jj records in between.
 - Breezy/bzr, pijul, darcs as core backends (plugin territory, decision 9).
 - Signed-commit verification for hg/fossil beyond what their own tools report.

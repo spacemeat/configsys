@@ -1,0 +1,16 @@
+# Disposable Arch Linux sandbox for the version-control backends configsys drives beyond git:
+# Mercurial, Jujutsu and Fossil from Arch's own repos, so their tests run against real tools without
+# installing any of them on the host. `bash test/run-vcs-in-podman.sh`.
+FROM docker.io/library/archlinux:latest
+
+RUN pacman -Syu --noconfirm --needed \
+        base-devel python python-pip git mercurial jujutsu fossil ca-certificates \
+    && yes | pacman -Scc >/dev/null 2>&1 || true
+
+RUN useradd -m -s /bin/bash tester
+COPY --chown=tester:tester . /home/tester/configsys
+USER tester
+WORKDIR /home/tester/configsys
+RUN python -m venv .venv && .venv/bin/pip install -q humon packaging pytest
+
+CMD [".venv/bin/python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "test/test_vcs_backends.py", "test/test_vcs_detect.py", "test/test_vcs_merge3.py", "test/test_vcs_hg.py", "test/test_vcs_jj.py", "test/test_vcs_fossil.py"]

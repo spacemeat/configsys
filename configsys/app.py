@@ -423,6 +423,9 @@ class Context:
             # back the built-in `all` profile with the loaded component set (lazy: routes carry it)
             self._config._universe_provider = lambda: set(self.routes.components)
             self.paths.set_config_dirs(self._config.install_dirs())   # env still overrides these
+            from . import vcs                          # who drives a checkout holding two systems
+            vcs.use_preference(self._config.vcs_preference())
+            vcs.use_tool_dirs(self.paths.home, self.paths.dir_var('CONFIGSYS_APP_DIR'))
         return self._config
 
     def invalidate(self):

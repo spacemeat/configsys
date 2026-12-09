@@ -16,16 +16,18 @@ A `Section` carries its direction, a title that names the action that would take
 `{sync}`, `{update}`, `{unlock}`, `{set_source}` — each surface names them its own way: the TUI with
 the key from the keymap, the CLI with the command), its commits and its `File`s. `render` turns
 sections into role-tagged lines that the TUI pane and `configsys plugin diff` both print, so the two
-can't say different things. Every git call here is read-only (`--no-optional-locks`) and goes
-through the git backend, `vcs.git.Git` (argv, scrubbed env); the fetches that come first are the caller's
-(`plugins.fetch_ref` / `review_fetch`, `primarygit.fetch`).
+can't say different things. Every version-control call here is read-only (git:
+`--no-optional-locks`) and goes through the backend of the checkout's system (`vcs.backend_for`:
+argv, scrubbed env); the fetches that come first are the caller's (`plugins.fetch_ref` /
+`review_fetch`, `primarygit.fetch`). Revisions are the backend's own (opaque) names; None stands for
+"nothing" — the empty tree.
 '''
 
-import os
 from dataclasses import dataclass, field
 
+from . import vcs
 from .primarygit import count_phrase
-from .vcs.git import EMPTY_TREE, Git as PrimaryRepo, is_bytecode as _is_bytecode
+from .vcs.git import EMPTY_TREE, Git as PrimaryRepo  # noqa: F401 — the review cache is git (review_fetch)
 
 IN, OUT = 'in', 'out'
 ARROW = {IN: '↓', OUT: '↑'}
@@ -82,10 +84,10 @@ class Review:
 
 # -- reading the two sides -------------------------------------------------------------------------
 
-def _git(repo, *args):
-    '''A read-only git call in `repo`: no optional locks (a diff must not refresh the index — under
-    --pretend nothing may change), paths as they are (no octal quoting).'''
-    return repo.git('--no-optional-locks', '-c', 'core.quotepath=off', *args)
+def _open(root):
+    '''The backend for the checkout at `root` (git when it can't tell — the review cache is a bare
+    git repository).'''
+    return (vcs.backend_for(root) or PrimaryRepo)(root)
 
 
 def _text(data):
@@ -99,8 +101,7 @@ def _show(repo, rev, path):
     '''The text of `path` at `rev`, or None (absent there, or not UTF-8).'''
     if rev is None or rev == EMPTY_TREE:
         return None
-    r = _git(repo, 'show', f'{rev}:{path}')
-    return _text(r.out) if r.ok else None
+    return _text(repo.show(rev, path))
 
 
 def _summary(repo, path, a, b, status, new_text=None):
@@ -117,14 +118,14 @@ def _summary(repo, path, a, b, status, new_text=None):
 
 
 def _diff(repo, a, b=None):
-    '''[File] for the change from rev `a` to rev `b` (None: the working tree's tracked files).'''
+    '''[File] for the change from rev `a` (None: nothing) to rev `b` (None: the working tree's
+    tracked files).'''
     from .plugins import _parse_unified_diff
-    r = _git(repo, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames',
-             '--src-prefix=a/', '--dst-prefix=b/', a, *([b] if b else []))
-    if not r.ok:
+    raw = repo.diff(None if a == EMPTY_TREE else a, b)
+    if raw is None:
         return []
     out = []
-    for f in _parse_unified_diff(r.out.decode('utf-8', 'replace')):
+    for f in _parse_unified_diff(raw.decode('utf-8', 'replace')):
         meta = [t for k, t in f['lines'] if k == 'meta']
         status = ('added' if any(t.startswith('new file') for t in meta) else
                   'deleted' if any(t.startswith('deleted file') for t in meta) else 'changed')
@@ -145,12 +146,8 @@ def _read(path):
 
 def _untracked(repo):
     '''[File] for each untracked, not-ignored file (bytecode aside), shown as all added.'''
-    r = _git(repo, 'ls-files', '--others', '--exclude-standard', '-z')
     out = []
-    for raw in (r.out.split(b'\0') if r.ok else []):
-        if not raw or _is_bytecode(raw):
-            continue
-        path = os.fsdecode(raw)
+    for path in repo.untracked():
         text = _read(repo.root / path)
         lines = [('meta', 'new file, not committed')]
         lines += ([('add', '+' + ln) for ln in text.splitlines()] if text is not None
@@ -158,24 +155,6 @@ def _untracked(repo):
         out.append(File(path, lines, _summary(repo, path, None, None, 'added', text) if text is not None
                         else None, 'added'))
     return out
-
-
-def _log(repo, span):
-    r = _git(repo, 'log', '--format=%h %s', *span)
-    return [ln for ln in r.out.decode('utf-8', 'replace').splitlines() if ln.strip()] if r.ok else []
-
-
-def _rev(repo, rev):
-    r = _git(repo, 'rev-parse', '--verify', '--quiet', f'{rev}^{{commit}}')
-    return r.out.decode().strip() if r.ok and r.out.strip() else None
-
-
-def _count(repo, span):
-    r = _git(repo, 'rev-list', '--count', *span)
-    try:
-        return int(r.out.decode().strip()) if r.ok else 0
-    except ValueError:
-        return 0
 
 
 @dataclass
@@ -187,25 +166,23 @@ class _Sides:
     edits: list               # [File]: uncommitted edits (tracked + untracked)
 
 
-def _sides(repo, remote, local_span):
-    '''The facts on both sides of a checkout. `remote` is the remote's commit (None: the remote has
-    nothing to compare with); `local_span` the rev-list arguments naming the commits made HERE. The
-    two sides part where they last agreed: HEAD when nothing was committed here (so the remote's side
-    is exactly what moving to it changes), else the merge base — never the two tips against each
+def _sides(repo, remote, commits):
+    '''The facts on both sides of a checkout. `remote` is the remote's revision (None: the remote has
+    nothing to compare with); `commits` the lines naming the revisions made HERE. The two sides part
+    where they last agreed: the checkout's revision when nothing was committed here (so the remote's
+    side is exactly what moving to it changes), else the merge base — never the two tips against each
     other, which would show this machine's own commits reversed, as if coming in.'''
-    commits = _log(repo, local_span)
-    head = _rev(repo, 'HEAD')
+    head = repo.head() or None
     if not commits:
         base = head
     elif remote:
-        mb = _git(repo, 'merge-base', 'HEAD', remote)
-        base = mb.out.decode().strip() if mb.ok and mb.out.strip() else EMPTY_TREE
+        base = repo.merge_base(head, remote) or EMPTY_TREE
     else:
         base = EMPTY_TREE                             # no remote yet: every commit goes out
     incoming = _diff(repo, base, remote) if remote and base else []
-    behind = _count(repo, [remote, '--not', 'HEAD']) if remote and head else 0
-    committed = _diff(repo, base, 'HEAD') if commits and base else []
-    edits = (_diff(repo, 'HEAD') if head else []) + _untracked(repo)
+    behind = repo.count_between(head, remote) if remote and head else 0
+    committed = _diff(repo, base, head) if commits and base else []
+    edits = (_diff(repo, head) if head else []) + _untracked(repo)
     return _Sides(incoming, behind, commits, committed, edits)
 
 
@@ -222,12 +199,11 @@ def _changes(n):
 def primary(root, *, locked=False, stale=False):
     '''Your primary on its branch, against that branch on its remote as of the last fetch (`stale`:
     the fetch just tried failed — say so).'''
-    repo = PrimaryRepo(root)
+    repo = _open(root)
     branch = repo.branch()
-    up = f'origin/{branch}'
-    remote = _rev(repo, up)
-    has_url = bool(repo.text('remote', 'get-url', '--push', 'origin'))
-    s = _sides(repo, remote, [f'{up}..HEAD'] if remote else ['HEAD'])
+    remote = repo.resolve(repo.tracking(branch))
+    has_url = bool(repo.push_url())
+    s = _sides(repo, remote, repo.log_lines(remote))
     when = ' (as of the last fetch — it could not be fetched now)' if stale else ''
     sections = []
     if remote is None:
@@ -264,8 +240,8 @@ def primary(root, *, locked=False, stale=False):
 def synced(root, remote, *, frm, to, locked=False):
     '''A synced plugin (not your primary on a branch) against the remote's `to` (fetched: commit
     `remote`), moving from `frm` (its declared ref, or HEAD).'''
-    repo = PrimaryRepo(root)
-    s = _sides(repo, remote, ['HEAD', '--not', '--remotes', '--tags'])
+    repo = _open(root)
+    s = _sides(repo, remote, repo.local_only_lines())
     if not s.incoming:
         sections = [Section(IN, 'up to date — nothing to pull in')]
     elif locked:
@@ -302,20 +278,17 @@ def unsynced(cache, base, target, *, base_ref, to):
     return Review([Section(IN, title, files)], span)
 
 
-def outgoing(root, upstream):
-    '''The ↑ section a push of the checkout at `root` would send: HEAD's commits that `upstream`
-    lacks (every commit when there is no upstream yet), and what they change.'''
-    repo = PrimaryRepo(root)
-    remote = _rev(repo, upstream) if upstream else None
-    commits = _log(repo, [f'{upstream}..HEAD'] if remote else ['HEAD'])
+def outgoing(root, upstream, repo=None):
+    '''The ↑ section a push of the checkout at `root` would send: its commits that `upstream` lacks
+    (every commit when there is no upstream yet), and what they change.'''
+    repo = repo or _open(root)
+    remote = repo.resolve(upstream) if upstream else None
+    commits = repo.log_lines(remote)
     if not commits:
         return Section(OUT, 'nothing to share')
-    if remote:
-        mb = _git(repo, 'merge-base', 'HEAD', remote)
-        base = mb.out.decode().strip() if mb.ok and mb.out.strip() else EMPTY_TREE
-    else:
-        base = EMPTY_TREE
-    return Section(OUT, f'{{push}} would share: {_changes(len(commits))}', _diff(repo, base, 'HEAD'),
+    head = repo.resolve(repo.head())
+    base = (repo.merge_base(head, remote) or EMPTY_TREE) if remote else EMPTY_TREE
+    return Section(OUT, f'{{push}} would share: {_changes(len(commits))}', _diff(repo, base, head),
                    commits)
 
 

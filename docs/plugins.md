@@ -136,22 +136,25 @@ A `github:`/`gitlab:` source contains a colon, so **quote it** in a `.hu` file.
 
 **Sources.** `github:owner/repo` and `gitlab:owner/repo` expand to https clone URLs. Any git URL,
 an ssh source (`git@host:owner/repo.git`), a `file:` URL, or a local path works too. A local source
-must be a git repository: configsys clones it, so `sync` picks up what you have *committed* there.
+must be a repository (git, Mercurial or Jujutsu — or a Fossil repository file): configsys clones it,
+so `sync` picks up what you have *committed* there.
 A local path is saved as an absolute path when you add it.
 
 **Version control.** Each plugin's version-control system is read from its synced copy (`.git`,
 `.hg`, `.jj`, `.svn`, …). Before the first sync, the source says it: an explicit `vcs:` on its entry
 (`plugin add --vcs hg`), a `<system>+<url>` source (`hg+https://…`, `fossil+https://…`), a system's
-own scheme (`svn://`, `svn+ssh://`, `:pserver:`), a local path's own checkout, or a git-hosted
-address (`github:`, `gitlab:`, `git@…`, `….git`), which goes to git (or jj, when you prefer it).
-Anything else goes to the first system in `vcs-preference` (default `[ git jj hg fossil svn p4 cvs ]`),
-which also decides who drives a copy holding two at once (a jj repository with a `.git`). These
-automatic choices only pick a system configsys can drive, which so far is git alone. A source or
-synced copy of another system is reported (`failed (configsys can't drive Mercurial repositories
-yet)`, and a `check` warning), never half-synced, and its copy counts as work that `plugin remove`
-won't delete without `--force`. A missing tool is named with the component that installs it
-(`configsys install mercurial`). The hg, fossil, jj, svn, cvs and p4 backends are planned
-(docs/todo/vcs-backends-plan.md).
+own scheme (`svn://`, `svn+ssh://`, `:pserver:`), a local path's own checkout (or a Fossil repository
+file), or a git-hosted address (`github:`, `gitlab:`, `git@…`, `….git`), which goes to git (or jj,
+when you prefer it — jj clones a git remote and keeps a `.git` beside its `.jj`). Anything else goes
+to the first system in `vcs-preference` (default `[ git jj hg fossil svn p4 cvs ]`), which also
+decides who drives a copy holding two at once (a jj repository with a `.git`). configsys drives git,
+Mercurial (`hg`), Jujutsu (`jj`) and Fossil; the automatic choices only pick one of those. A source or
+synced copy of another system (Subversion, CVS, Perforce — planned, docs/todo/vcs-backends-plan.md)
+is reported (`failed (configsys can't drive Subversion repositories yet)`, and a `check` warning),
+never half-synced, and its copy counts as work that `plugin remove` won't delete without `--force`.
+The tool needn't be a configsys component: configsys uses the one on your PATH, else one configsys
+installed where PATH doesn't reach (Homebrew's prefix, a release tarball under your app dir); a
+missing tool is named with the component that installs it (`configsys install mercurial`).
 
 **Refs.** `ref:` is a tag, commit, or branch. A tag or commit checks out exactly that; a branch
 fast-forwards to the remote's tip on each sync; no `ref:` follows the remote's default branch.
@@ -689,13 +692,16 @@ only when every one has a good signature from a key git trusts there — a GPG k
 an SSH key listed in `gpg.ssh.allowedSignersFile`. `plugin sync` leaves the primary as it was and
 says which commits aren't signed; `plugin bless` on a new machine doesn't clone a primary whose
 newest commit isn't signed; `plugin push` doesn't combine with unsigned commits. The setting is read
-only from your top config, so a commit pushed to the primary can't switch it off.
+only from your top config, so a commit pushed to the primary can't switch it off. Only git's
+signatures are checked: a primary kept in Mercurial, Jujutsu or Fossil is refused under `signed`
+(nothing is taken in that configsys can't vouch for).
 
 **Seeing and undoing configsys's changes.** `configsys plugin log` (or `H` on the Plugins screen)
 lists the primary's recent commits, marking the ones configsys made (`*`) and the ones not pushed yet
 (`↑`). `configsys plugin undo` (or "Undo" at the top of `H`'s list) takes back the newest change
-configsys made: if it was never pushed and nothing came after it, it is dropped (`git reset --keep` —
-your uncommitted edits stay, and `git reflog` still has it); otherwise a new commit, `Undo: <what it
+configsys made: if it was never pushed and nothing came after it, it is dropped (your uncommitted
+edits stay, and the tool can still bring it back: `git reflog`, hg's backup bundle under
+`.hg/strip-backup/`, `jj op log`, Fossil's graveyard — the message names which); otherwise a new commit, `Undo: <what it
 did>`, reverses it — itself a configsys change, so a second undo redoes it. Your own commits are never
 undone, and an undo is refused while you have uncommitted edits to the files it would change. Before
 it takes back a change that added files, it saves them under `<state>/undo/<commit>/`; and when the
@@ -794,7 +800,8 @@ primary plugin in `~/.config/configsys/plugins/<name>/` from what you have local
 - your config's `components:` and `profiles:` are copied into it (and removed from `configsys.hu`);
 - every live dotfiles link is re-pointed at the plugin's copy;
 - the other plugins you declared move into its manifest's `plugins:`;
-- it is `git init`ed, committed, and blessed. Its source is its own directory, so `sync` leaves
+- it is made a repository — git, or the first system of your `vcs-preference` that configsys drives
+  (`hg`, `jj`, `fossil`) — committed, and blessed. Its source is its own directory, so `sync` leaves
   it alone until you create an empty repository for it, run
   `configsys plugin set-source <name> github:you/<name>`, and `configsys plugin push`.
 
@@ -803,6 +810,16 @@ If you already have a primary, `plugin init` merges your local dotfiles and glue
 and `profiles:` are only named, not merged. Your picks move separately, with `configsys picks
 to-primary` (Plugins `M`). On the Plugins screen, `n` runs `plugin init`: it shows the plan and
 asks first.
+
+**Kept in Mercurial, Jujutsu or Fossil.** A primary works the same in any system configsys drives:
+configsys commits its edits, `plugin push` publishes them, `plugin log` / `undo` and the review work
+alike. What differs is underneath. Combining with another machine's push is always a *merge* there
+(never a rebase): Mercurial merges with configsys's `.hu` merge as its merge tool; Jujutsu makes a
+merge commit (a jj primary is a colocated clone of a git remote — its branch is a bookmark, moved over
+each commit configsys makes); Fossil runs `fossil merge`. A Fossil clone keeps its repository file
+inside the checkout (`.configsys.fossil`) with autosync off, so nothing reaches the remote until you
+push. Your uncommitted edits wait in hg's shelf / jj's working-copy commit / Fossil's stash while a
+combine runs, and come back after.
 
 **Where edits go.** Each machine setting is either uniform (belongs in the primary, same on every
 machine) or machine-local (belongs in this machine's config). configsys writes each edit to the
@@ -819,16 +836,24 @@ hash) and its manifest has no explicit `data:` list (a new file would be ignored
 
 ### 8a. How it is built (for contributors)
 
-The primary's git work is `configsys/primarygit.py`; its `.hu` merge is `configsys/humerge.py`; the
+The primary's version-control work is `configsys/primarygit.py`, backend-neutral: it drives the
+checkout's backend from `configsys/vcs/` (`primarygit._open` → `Git`, `Hg`, `Jj` or `Fossil`); its `.hu`
+merge is `configsys/humerge.py`; the
 humon text surgery both share with `plugins.set_section` and troveio (the comment- and string-aware
 scanner with humon's three quote styles and no escapes, scalar quoting, the one-line emitter) is
 `configsys/hutext.py`, and nowhere else.
 
-- **Every git call goes through the git backend, `vcs.git.Git`** (`primarygit.PrimaryRepo` is its
-  old name; plugin syncs use its runner-driven half, `vcs.git.GitSync`): argv lists, bytes in and `os.fsdecode`
-  out, literal pathspecs NUL-separated on stdin (never on the command line), git's repo-locating
-  variables (`GIT_DIR` and kin) scrubbed, and for fetch/push a non-interactive environment that
-  keeps your ssh command and only adds `BatchMode`.
+- **Every version-control call goes through a backend** (`configsys/vcs/`: `Vcs`, the repository
+  half, run directly; `VcsSync`, the sync half, through the runner — plugin syncs, so `--pretend`
+  echoes them). git (`vcs.git.Git`; `primarygit.PrimaryRepo` is its old name): argv lists, bytes in
+  and `os.fsdecode` out, literal pathspecs NUL-separated on stdin (never on the command line), git's
+  repo-locating variables (`GIT_DIR` and kin) scrubbed, and for fetch/push a non-interactive
+  environment that keeps your ssh command and only adds `BatchMode`. hg (`vcs.hg`): `HGPLAIN=1`,
+  file names as literal `path:` entries in a `listfile0:` file. jj (`vcs.jj`): `root:"…"` filesets,
+  git's locating variables scrubbed. Fossil (`vcs.fossil`): `--` before names, reads through `fossil
+  sql --readonly` with every column hex-encoded. Revisions are opaque strings in each backend's own
+  vocabulary (`origin/main`, a revset, `<bookmark>@origin`, `@remote:trunk`); the contract methods
+  and their hint methods (the tool's own commands for doing a step by hand) are listed on `Vcs`.
 - **The write journal.** `snapshot()` opens a bracket around each CLI command and each TUI action
   (no git yet). Every configsys writer into the primary calls `primarygit.will_write(path)` BEFORE
   writing — `plugins.set_section` / `remove_sections` / `scaffold_primary`,
@@ -842,16 +867,21 @@ scanner with humon's three quote styles and no escapes, scalar quoting, the one-
   answer) and passed to `PushUI.ask`: `cli.plugin._CliPushUI` asks on the terminal,
   `tui.flows._TuiPushUI` in a popup whose body is `Question.listing()` (the commits and files about to
   leave), and the `PushUI` base class gives the unattended answers.
-- **The combine** (`_combine`) stashes your edits, runs `_replay`, and on any exit that isn't a
-  combined result — a stop, a git failure, an exception, Ctrl-C — `_restore`s HEAD, aborts and
-  unstashes. `_replay` rebases onto the remote with `humerge` registered as git's merge driver for
-  `*.hu` for that one command only (`_merge_driver`, which runs `humerge.main` isolated: `python -I
-  -c` with configsys's own path first, so nothing committed to the primary can shadow an import). On
-  a remaining conflict it aborts the rebase and merges instead: each `.hu` conflict is asked per key
-  (`_settle_hu` → a `value` question), any other file per file, applied with `git merge-file
-  --ours/--theirs` on the index stages so only the overlapping hunks take a side; a `.hu` settled by
-  edit or by side must parse. `explain_git_failure` words a refusal. A locked primary whose remote is
-  ahead is never combined into.
+- **The combine** (`_combine`) asks the backend for a `vcs.base.Combine` (`repo.combine(upstream)`)
+  and drives it: `set_aside` your edits, `replay`, settle each conflicted path from its three sides
+  (`stage(1|2|3, path)` = base / this machine / the other) with `take` / `write` / `mark`, `finish`;
+  on any exit that isn't a combined result — a stop, a tool failure, an exception, Ctrl-C —
+  `restore(head)`; always `bring_back` the edits (or say where they are kept) and `cleanup`. git's
+  `replay` rebases onto the remote with `humerge` registered as git's merge driver for `*.hu` for
+  that one command only (`vcs.git.humerge_command`, which runs `humerge.main` isolated: `python -I -c`
+  with configsys's own path first, so nothing committed to the primary can shadow an import), and on a
+  remaining conflict aborts the rebase and merges instead; hg merges with the same command as its
+  `*.hu` merge tool; jj makes a merge commit and Fossil runs `fossil merge`, whose conflicted `.hu`
+  files are settled by the structural merge from the three sides. Each `.hu` conflict is asked per key
+  (`_settle_hu` → a `value` question), any other file per file, applied as a three-way merge that
+  takes a side only in the overlapping hunks (`git merge-file`, else the pure-Python `vcs.merge3`); a
+  `.hu` settled by edit or by side must parse. `explain_git_failure` words a refusal (with each
+  tool's own phrases). A locked primary whose remote is ahead is never combined into.
 - **humerge** merges per key through maps. The `SET_LISTS` (a machine's picks, `disabled-drivers`,
   `orphans-ignore`, `installer-shell-writes-allow`, a component's `attrs`) are order-free: both sides'
   additions and removals combine. The `ORDERED_LISTS` (profile terms) get a diff3 sequence merge.
@@ -865,12 +895,15 @@ scanner with humon's three quote styles and no escapes, scalar quoting, the one-
   each `primary-push` mode does is the `PUSH_POLICY` table. `primarygit.local_work` lists what
   deleting a clone would lose (uncommitted or unpushed work, stashes, no remote, a plugin authored in
   place) — the guard `plugin remove` and every other removal of a plugin clone asks first.
-  `plugins.unsigned_commits` is the `primary-verify: signed` check (`%G?` must be `G`),
+  `plugins.unsigned_commits` is the `primary-verify: signed` check (git: `%G?` must be `G`; the
+  other backends report every commit unsigned — fail closed),
   `plugins.sync_note` words sync's `kept` / `diverged` / `ahead` outcomes, and
   `plugins.primary_trusts` is the one `primary-trust` decision for the primary's data and code.
 - **History and undo.** `primarygit.history` returns `Change`s (`Change.machine` names the machine
   whose configsys made one); `undo` takes back the newest non-merge commit whose body says `Made by
-  configsys` — `reset --keep` when it is the unpushed HEAD, else a revert committed as `Undo: …`.
+  configsys` — `Vcs.drop_head` when it is the unpushed HEAD (git `reset --keep`, hg `debugstrip`, jj
+  `abandon`, Fossil `purge`), else `Vcs.revert` committed as `Undo: …` (git's own revert; the others
+  `Vcs.revert_by_merge`, a three-way merge per file over what came after).
 - **The review and where a change landed.** `actions.plugin_review` builds a `review.Review` of
   `Section`s — `review.primary` (this copy against its branch on the remote), `review.synced`,
   `review.unsynced` (the inert cache), and `review.outgoing` for a push's confirmation and its

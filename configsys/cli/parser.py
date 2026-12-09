@@ -776,7 +776,9 @@ def build_parser():
                                                  'glue are moved into it, your config\'s `profiles:` '
                                                  'and `components:` are moved there, and your other '
                                                  'plugins are declared in its manifest; it is then '
-                                                 'git-initialized and blessed. With a primary already '
+                                                 'made a repository (git, or the first system of '
+                                                 '`vcs-preference` configsys drives), committed and '
+                                                 'blessed. With a primary already '
                                                  'blessed, move the dotfiles and glue into it '
                                                  'instead. Then set its source and push it to share '
                                                  'it.')
@@ -789,7 +791,7 @@ def build_parser():
                                               'github:you/name after you push it)',
                            description='Change a declared plugin\'s source (e.g. a local path -> '
                                        'github:you/name once you have pushed it), keeping its ref '
-                                       'and primary mark, and point its synced copy\'s git origin at '
+                                       'and primary mark, and point its synced copy\'s remote at '
                                        'the new source.')
     pss.add_argument('name', help='declared plugin name')
     pss.add_argument('source', help='new source: github:owner/repo | gitlab:owner/repo | git URL | '

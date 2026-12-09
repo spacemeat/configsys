@@ -231,12 +231,18 @@ the source/go-install/aur drivers splice in); `test/test_vcs_backends.py` fails 
 spelled anywhere else. `vcs.SYSTEMS` knows git/jj/hg/fossil/svn/p4/cvs by sight (markers, tool,
 component, URL schemes): a repo's system is read from its checkout (`vcs.detect`, tie-broken by the
 uniform `vcs-preference:` setting), else said by its source (`vcs.for_source`: a plugins entry's
-`vcs:`, a scheme, a git-hosted address); only systems with a backend (`vcs.BACKENDS` — git so far)
-are picked automatically, and an entry or checkout of another is `failed (…)` at sync + a `check`
-warning (`plugins.vcs_warnings`), its copy counted as work (`primarygit.local_work`). The other
-backends are planned (docs/todo/vcs-backends-plan.md);
-`.hu` files merge structurally (`humerge`, git's merge driver for that one
-command only); humon TEXT surgery is ONE module, `configsys/hutext.py`. Publishing (`plugin push` /
+`vcs:`, a scheme, a git-hosted address, a local Fossil repository file); only systems with a backend
+(`vcs.BACKENDS` — git, hg, jj, fossil) are picked automatically, and an entry or checkout of another
+(svn/p4/cvs, planned — docs/todo/vcs-backends-plan.md) is `failed (…)` at sync + a `check` warning
+(`plugins.vcs_warnings`), its copy counted as work (`primarygit.local_work`). `vcs.use_preference` /
+`vcs.use_tool_dirs` (set by `Context.config`) make every lookup see the preference (a colocated jj
+checkout reads as jj everywhere) and find a tool off PATH (`System.executable`: Homebrew, `<app
+dir>/<component>`). primarygit, review.py and plugins.py are BACKEND-NEUTRAL: the primary's flows
+are `Vcs` contract methods with opaque per-backend revisions, and `plugin push`'s combine is a
+`vcs.base.Combine` each backend implements (git rebase-then-merge, hg/jj/fossil a merge); jj and
+fossil tests run in `test/run-vcs-in-podman.sh` (the host skips a missing tool);
+`.hu` files merge structurally (`humerge`: git's merge driver / hg's merge tool for that one
+command only, else settled from the three sides; `vcs.merge3` is the line merge without git); humon TEXT surgery is ONE module, `configsys/hutext.py`. Publishing (`plugin push` /
 Plugins `P`: one undoable combine, every question a `primarygit.Question`), the `primary-push`
 modes, the ↑↓● state, `primary-verify: signed` (top config only) and `plugin log` / `plugin undo`
 → docs/plugins.md §8 (behavior) and §8a (how it is built).

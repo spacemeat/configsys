@@ -479,10 +479,20 @@ def _rewrite(text, m, t_text, t, merged, depth):
 def _line_merge(base, mine, theirs, marker_size=None):
     '''git's own line merge, as bytes: (rc, text). rc 0 = clean, 1..127 = conflicts left (markers
     labelled by machine), anything else = merge-file couldn't (a binary file) and the text is
-    meaningless.'''
-    from .vcs.git import Git
-    return Git.merge_file(base, mine, theirs, ('this machine', 'base', 'your other machine'),
-                          marker_size)
+    meaningless. With no git installed (an hg / jj / fossil primary), the same merge in Python
+    (vcs.merge3).'''
+    import shutil
+    labels = ('this machine', 'base', 'your other machine')
+    if shutil.which('git'):
+        from .vcs.git import Git
+        return Git.merge_file(base, mine, theirs, labels, marker_size)
+    from .vcs import merge3
+    data = []
+    for p in (base, mine, theirs):
+        with open(p, 'rb') as f:
+            data.append(f.read())
+    rc, text = merge3.merge(*data, labels, marker_size=marker_size or 7)
+    return (255 if rc < 0 else min(rc, 127)), text
 
 
 def _as_sets(data, path=()):

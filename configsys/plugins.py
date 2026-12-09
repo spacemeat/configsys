@@ -248,6 +248,8 @@ def _set_push_remote(runner, dest, source, *, only_if_unset=False):
     ssh = ssh_url(source)
     if not ssh:
         return
+    if vcs.detect(dest) not in (None, 'git'):
+        return                                   # only git keeps a separate push url
     sync = GitSync(dest, runner)
     if only_if_unset and sync.push_url():
         return                                   # user configured a push url — leave it alone
@@ -652,16 +654,20 @@ _SIGNED_CACHE = {}                                    # (dir, HEAD oid) -> bool
 
 
 def _head_signed(pdir):
-    '''True if the checkout's HEAD commit carries a good signature (git `%G?` = G). Through the git
-    backend, so git's repo-locating env vars can't point it at another repo.'''
+    '''True if the checkout's current commit carries a good signature (git `%G?` = G). Through its
+    backend, so git's repo-locating env vars can't point it at another repo; a system that can't
+    verify signatures is never signed (fail closed).'''
     try:
-        repo = Git(pdir)
+        cls = vcs.backend_for(pdir)
+        if cls is None:
+            return False
+        repo = cls(pdir)
         head = repo.head()
         if not head:
             return False
         key = (str(pdir), head)
         if key not in _SIGNED_CACHE:
-            _SIGNED_CACHE[key] = repo.signature(head) == 'G'
+            _SIGNED_CACHE[key] = repo.head_signed()
         return _SIGNED_CACHE[key]
     except Exception:                                # noqa: BLE001 — unreadable: not signed
         return False
@@ -1593,11 +1599,18 @@ def load_code(plugins_dir, trust_file, decls, register, conflicts=None, *, prima
     return loaded, skipped
 
 
+def _sync_half(runner, dest, system=None):
+    '''The sync half of the backend for the checkout at `dest` (`system`, else what's there, else
+    git — a clone not made yet).'''
+    cls = vcs.BACKENDS.get(system or vcs.detect(dest) or 'git', Git)
+    return cls.sync_class(dest, runner)
+
+
 def _git_checkout(runner, dest, ref, *, follow_default=False):
-    '''Put the checkout at `ref` as it is on the remote now (GitSync.checkout: a branch attached and
-    fast-forwarded, a tag/commit detached, local work never overwritten). Returns 'ok' | 'failed' |
-    'kept' | 'diverged' | 'ahead'.'''
-    return GitSync(dest, runner).checkout(ref, follow_default=follow_default)
+    '''Put the checkout at `ref` as it is on the remote now (its backend's VcsSync.checkout — git: a
+    branch attached and fast-forwarded, a tag/commit detached; local work never overwritten). Returns
+    'ok' | 'failed' | 'kept' | 'diverged' | 'ahead'.'''
+    return _sync_half(runner, dest).checkout(ref, follow_default=follow_default)
 
 
 _option_shaped = _gitvcs.option_shaped   # a ref git would read as an option (`--orphan=x`)
@@ -1605,13 +1618,13 @@ _option_shaped = _gitvcs.option_shaped   # a ref git would read as an option (`-
 
 def default_branch(runner, dest):
     '''The synced clone's remote default branch (`origin/HEAD` -> `main`), or None.'''
-    return GitSync(dest, runner).default_branch()
+    return _sync_half(runner, dest).default_branch()
 
 
 def follows_branch(runner, dest, ref):
     '''True when a plugin declared at `ref` follows a branch (no ref = its default branch), False for
     a tag or commit pin. Read from the synced clone's remote-tracking refs.'''
-    return GitSync(dest, runner).follows_branch(ref)
+    return _sync_half(runner, dest).follows_branch(ref)
 
 
 _SYNC_OUTCOME = {'ok': None, 'failed': 'failed', 'kept': 'kept', 'diverged': 'diverged', 'ahead': 'ahead',
@@ -1636,6 +1649,11 @@ def sync_note(name, action, plugins_dir, *, primary=False):
     '''One plain sentence for a sync outcome that needs explaining (kept / diverged / ahead), else None.
     For the `primary` plugin, a diverged or unpushed branch points at `configsys plugin push`.'''
     d = Path(plugins_dir) / name
+    system = vcs.detect(d) if d.exists() else None
+    if action == 'unsigned' and system not in (None, 'git'):
+        return (f'{name}: not updated — {vcs.SYSTEMS[system].label} commits carry no signature configsys '
+                f'can check, and primary-verify: signed takes in only signed ones; nothing here changed. '
+                f'`configsys config set primary-verify off` syncs it.')
     if action == 'unsigned':
         if not d.exists():
             return (f'{name}: not synced — its newest commit has no good signature from a key you trust '
@@ -1667,8 +1685,12 @@ def ensure_branch(runner, dest):
     on a real, pushable ref instead of a detached HEAD (whose commits git eventually gc's). No-op when
     already on a branch. When detached (a tag/commit sync left it so), reattach to the tracking/default
     branch — `origin/HEAD` (usually `main`). Returns the branch name, or None if it can't reattach
-    (e.g. no origin/HEAD; the caller should then warn). Best-effort; safe under --pretend.'''
-    return GitSync(dest, runner).ensure_branch()
+    (e.g. no origin/HEAD; the caller should then warn). Best-effort; safe under --pretend. A system
+    whose checkout is always on a branch (Mercurial) just names it.'''
+    sync = _sync_half(runner, dest)
+    if isinstance(sync, GitSync):
+        return sync.ensure_branch()
+    return sync.vcs_class(dest).branch() or None
 
 
 def _local_source_path(source):
@@ -1761,7 +1783,7 @@ def source_hint(source):
     if lp is not None:
         if not lp.exists():
             return f'({lp} does not exist)'
-        if not Git.holds(lp):
+        if not vcs.detect(lp):
             return f'({lp} is not a git repository — `git init` it and commit your .hu files first)'
         return f'(is the ref committed in {lp}?)'
     return ('(private repo? use ssh git@host:owner/repo.git, a token via '
@@ -1773,18 +1795,27 @@ _noninteractive_git_env = _gitvcs.noninteractive_env   # sync fetches never prom
 
 def _sync_target(runner, dest, ref, follow_default):
     '''The commit a sync would move the checkout to (mirrors _git_checkout's choice), or None.'''
-    return GitSync(dest, runner).sync_target(ref, follow_default)
+    return _sync_half(runner, dest).sync_target(ref, follow_default)
 
 
 def unsigned_commits(runner, dest, since, target):
     '''["<hash> <subject>"] for the commits `since..target` (just `target` when `since` is None) that
-    lack a good signature from a key git trusts here. [] under --pretend.'''
-    return GitSync(dest, runner).unsigned_commits(since, target)
+    lack a good signature from a key the tool trusts here (every one, on a system that can't check —
+    fail closed). [] under --pretend.'''
+    return _sync_half(runner, dest).unsigned_commits(since, target)
 
 
-def _git_transport(runner, dest, source, ref, *, follow_default=False, verify=False):
-    '''The built-in transport: clone/fetch a git repo to `dest`, then check out `ref` as it is on
-    the remote now — a tag/commit detached, a branch attached and fast-forwarded (see _git_checkout). `fetch --force` so a re-pointed tag updates; a failed
+def _tool_url(system, source):
+    '''The URL `system`'s tool is handed for `source` (the github:/gitlab: shorthands expanded, an
+    explicit `<system>+` prefix dropped).'''
+    return clone_url(source) if system == 'git' else vcs.SYSTEMS[system].tool_url(source_url(source))
+
+
+def _git_transport(runner, dest, source, ref, *, follow_default=False, verify=False, system=None):
+    '''The built-in transport (the name is historical: it drives whichever version-control system
+    the plugin uses — `system`, else its checkout's, else what its source says): clone/fetch the
+    repo to `dest`, then check out `ref` as it is on the remote now — git: a tag/commit detached, a
+    branch attached and fast-forwarded (see _git_checkout). A re-pointed tag updates; a failed
     checkout is reported as 'failed', not silently 'updated'. A locally-authored plugin (source ==
     its own dir) is 'local' — untouched. Fetches run NON-INTERACTIVELY (never prompt for
     credentials — a bad/private source fails fast). `follow_default` (a primary): no ref = the
@@ -1794,18 +1825,20 @@ def _git_transport(runner, dest, source, ref, *, follow_default=False, verify=Fa
     'local'/'cloned'/'updated'/'failed'/'unsigned', or (see _git_checkout) 'kept'/'diverged'/'ahead'.'''
     if is_local_authored(source, dest):
         return 'local'
-    sync = GitSync(dest, runner)
-    genv = _noninteractive_git_env()
+    system = system or source_vcs({'source': source}, dest)[0]
+    sync = _sync_half(runner, dest, system)
+    genv = sync.noninteractive_env()
+    here = 'HEAD' if system == 'git' else '.'
     if dest.exists():
         sync.update(env=genv)                         # non-fatal (offline -> checkout from local refs)
         _set_push_remote(runner, dest, source, only_if_unset=True)   # keep ssh push url, don't clobber a manual one
         target = sync.sync_target(ref, follow_default) if verify else None
-        if target and sync.unsigned_commits('HEAD', target):
+        if target and sync.unsigned_commits(here, target):
             return 'unsigned'                             # nothing moves: the old, checked state stays
         return _SYNC_OUTCOME[sync.checkout(ref, follow_default=follow_default)] or 'updated'
     if not getattr(runner, 'pretend', False):         # a dry run creates nothing
         dest.parent.mkdir(parents=True, exist_ok=True)
-    r = sync.clone(clone_url(source), env=genv)
+    r = sync.clone(_tool_url(system, source), env=genv)
     if r is not None and not r.ok:
         return 'failed'
     _set_push_remote(runner, dest, source)          # push via ssh keys; fetch stays https
@@ -1824,20 +1857,23 @@ def _version_key(tag):
     return tuple(int(p) for p in tag.lstrip('v').split('.'))
 
 
-def latest_ref(runner, source):
-    '''Resolve the ref that `plugin update --latest` should pin to, by reading the REMOTE (read-only
-    `git ls-remote`): the highest semver-style tag (`v?X.Y.Z`, stable only — pre-release/suffixed tags
-    are ignored), else the default branch (`main`, or `master` if there is no `main`). Returns
-    (ref, kind) with kind 'tag'|'branch', or (None, None) if the remote can't be read or offers
-    neither. Non-interactive, so a bad/private/offline source fails fast instead of prompting.'''
-    url = clone_url(source)
-    genv = _noninteractive_git_env()
-    sync = GitSync('.', runner)                       # a remote read: no checkout involved
+def latest_ref(runner, source, dest=None):
+    '''Resolve the ref that `plugin update --latest` should pin to, by reading the REMOTE (git: a
+    read-only `ls-remote`; a system that can't list a remote's refs reads them from the synced copy
+    at `dest` after pulling into it): the highest semver-style tag (`v?X.Y.Z`, stable only —
+    pre-release/suffixed tags are ignored), else the default branch (`main`, or `master` if there is
+    no `main`; Mercurial's `default`). Returns (ref, kind) with kind 'tag'|'branch', or (None, None)
+    if the remote can't be read or offers neither. Non-interactive, so a bad/private/offline source
+    fails fast instead of prompting.'''
+    system = source_vcs({'source': source}, dest)[0]
+    url = _tool_url(system, source)
+    sync = _sync_half(runner, dest if dest is not None and system != 'git' else Path('.'), system)
+    genv = sync.noninteractive_env()
     vers = [ref for ref in (sync.remote_tags(url, env=genv) or ()) if _SEMVER_TAG.match(ref)]
     if vers:
         return max(vers, key=_version_key), 'tag'
     names = sync.remote_branches(url, env=genv) or set()
-    for branch in ('main', 'master'):
+    for branch in ('main', 'master', 'default'):
         if branch in names:
             return branch, 'branch'
     return None, None
@@ -1881,8 +1917,9 @@ def fetch_ref(runner, plugins_dir, decl, target_ref):
         return None, 'no upstream ref to compare against'
     if getattr(runner, 'pretend', False):
         return None, f'[pretend] would fetch {target_ref} to review it'
-    sha = GitSync(pdir, runner).fetch_rev(clone_url(decl['source']), target_ref,
-                                          env=_noninteractive_git_env())
+    sync = _sync_half(runner, pdir)
+    system = vcs.detect(pdir) or 'git'
+    sha = sync.fetch_rev(_tool_url(system, decl['source']), target_ref, env=sync.noninteractive_env())
     if sha is None:
         return None, f'could not fetch {target_ref} (unreachable or private?)'
     return sha, None
@@ -1900,7 +1937,7 @@ def review_fetch(runner, review_dir, decl, base_ref, target_ref):
     target, err): the cache repo and the two commits, or err set. Only git sources can be reviewed.'''
     if not target_ref:
         return None, None, None, 'no upstream ref to compare against'
-    if _transport_for(decl['source']) is not _git_transport:
+    if _transport_for(decl['source']) is not _git_transport or source_vcs(decl)[0] != 'git':
         return None, None, None, 'not a git source — nothing to review before syncing'
     if getattr(runner, 'pretend', False):
         return None, None, None, f'[pretend] would fetch {target_ref} into the review cache'
@@ -1961,7 +1998,7 @@ def source_vcs(decl, dest=None, preference=None):
             return found, 'synced'
     local = _local_source_path(decl['source'])
     return vcs.for_source(decl['source'], decl.get('vcs'), preference,
-                          local_path=local if local is not None and local.is_dir() else None)
+                          local_path=local if local is not None and local.exists() else None)
 
 
 def vcs_refusal(decl, dest, preference=None):
@@ -2033,6 +2070,8 @@ def sync(runner, plugins_dir, decls, *, locked=(), verify_primary=False, vcs_pre
                 else:
                     kw = ({'follow_default': True, 'verify': verify_primary}
                           if transport is _git_transport and d.get('primary') else {})
+                    if transport is _git_transport:
+                        kw['system'] = source_vcs(d, plugins_dir / name, vcs_preference)[0]
                     action = transport(runner, plugins_dir / name, d['source'], d.get('ref'), **kw)
             except Exception as e:                   # noqa: BLE001 — isolate a bad transport
                 action = f'failed ({e})'

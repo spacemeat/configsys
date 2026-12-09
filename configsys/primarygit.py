@@ -17,30 +17,54 @@ nothing is committed and you're told once how to set one — configsys never inv
 Commit bodies name the configsys machine (`machine:`), never the hostname. The bracket is
 best-effort: whatever goes wrong in it is a note, never a crash of the command.
 
-Every git call goes through the git backend, `vcs.git.Git` (`PrimaryRepo` is its old name here;
-docs/done/primary-safety-plan.md): argv lists, never a shell; literal pathspecs on stdin; and an env
-without git's repository-locating variables, so a `GIT_DIR` from a vcsh / yadm session can't send a
-commit to another repository. The push / combine / undo / log flows below still speak git through
-`repo.git(...)`; they move behind the backend contract when a second backend needs them
-(docs/todo/vcs-backends-plan.md, phase 2).
+Every version-control call goes through the backend of the system the primary's checkout uses
+(`vcs.backend_for`: git, Mercurial, …; docs/todo/vcs-backends-plan.md): argv lists, never a shell;
+literal paths; and an env scrubbed of whatever could point the tool at another repository (git's
+`GIT_DIR` from a vcsh / yadm session; docs/done/primary-safety-plan.md). This module holds what is
+the same for every system — the journal, the questions, the words — and asks the backend for the
+rest: its history, a push, an undo, and a `Combine` whose conflicts it settles. `PrimaryRepo` is the
+git backend's old name here.
 '''
 
 import hashlib
 import os
 import re
-import shlex
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
-from . import layers
+from . import layers, vcs
 from .vcs.git import (Git, GitResult, _LOCATING_VARS, _err, _locating_vars, _scrub,  # noqa: F401
                       is_bytecode)
 
 
-# Every git call goes through the git backend (configsys/vcs/git.py); these names are its old home.
+# The git backend (configsys/vcs/git.py); these names are its old home.
 PrimaryRepo = Git
 _is_bytecode = is_bytecode
+
+
+def _preference(ctx):
+    '''The `vcs-preference:` order (who drives a checkout that holds two systems), or None.'''
+    try:
+        return ctx.config.vcs_preference()
+    except Exception:                                  # noqa: BLE001 — a fake/odd ctx: the default
+        return None
+
+
+def on_branch(root, ctx=None):
+    '''Is the checkout at `root` one configsys drives, following a branch (not pinned to a tag)?'''
+    try:
+        repo = _open(root, ctx)
+        return bool(repo and repo.branch())
+    except Exception:                                  # noqa: BLE001
+        return False
+
+
+def _open(root, ctx=None):
+    '''The backend driving the checkout at `root`, bound to it, or None (not a checkout, or one of a
+    system configsys can't drive yet).'''
+    cls = vcs.backend_for(root, _preference(ctx))
+    return cls(root) if cls else None
 
 
 class Snapshot:
@@ -50,13 +74,13 @@ class Snapshot:
     `hashes` the bytes' hash of each already-dirty file under a recorded path, taken before configsys
     wrote, so commit() can tell "configsys wrote into a file you were editing".'''
 
-    def __init__(self, root, name):
-        self.root, self.name = Path(root), name
+    def __init__(self, root, name, backend=Git):
+        self.root, self.name, self.backend = Path(root), name, backend
         self.real = os.path.realpath(self.root)
         self.recorded = set()
         self.before = None
         self.hashes = {}
-        self.unknown = False                                  # git status failed: commit nothing
+        self.unknown = False                                  # the status read failed: commit nothing
         self.committed = False                                # set when commit() made a commit
 
 
@@ -77,8 +101,9 @@ _root_cache = {}
 
 
 def primary_root(ctx):
-    '''(dir, name) of the synced primary plugin when configsys may commit to it, else None. Cached
-    per user-config file and mtime (the TUI asks on every keypress).'''
+    '''(dir, name) of the synced primary plugin when configsys may commit to it (a checkout of a
+    system a backend drives), else None. Cached per user-config file and mtime (the TUI asks on every
+    keypress).'''
     if getattr(getattr(ctx, 'runner', None), 'pretend', False):
         return None
     from . import plugins
@@ -98,7 +123,7 @@ def primary_root(ctx):
     if not name:
         return None
     root = Path(ctx.paths.plugins_dir) / name
-    return (root, name) if Git.holds(root) else None
+    return (root, name) if vcs.backend_for(root, _preference(ctx)) else None
 
 
 def snapshot(ctx):
@@ -110,7 +135,7 @@ def snapshot(ctx):
         pr = primary_root(ctx)
         if pr is None:
             return None
-        snap = Snapshot(*pr)
+        snap = Snapshot(*pr, vcs.backend_for(pr[0], _preference(ctx)))
         _open_journal.append(snap)
         return snap
     except Exception:                                  # noqa: BLE001 — best-effort, never a crash
@@ -144,7 +169,7 @@ def will_write(path):
         if rel is None or snap.unknown:
             return
         if snap.before is None:
-            dirty = PrimaryRepo(snap.root).dirty()
+            dirty = snap.backend(snap.root).dirty()
             if dirty is None:
                 snap.unknown = True
                 return
@@ -186,11 +211,11 @@ def _names(paths, most=3):
 
 
 def _commit(ctx, snap, message):
-    repo = PrimaryRepo(snap.root)
+    repo = snap.backend(snap.root)
     busy = repo.in_progress()
     if busy:                                           # never stage into a half-done merge / rebase
         return [f'could not commit to {snap.name}: it is in the middle of a {busy} — finish it, or '
-                f'`git -C {snap.root} {busy} --abort`, and configsys commits again from then on.']
+                f'{repo.abort_hint(busy)}, and configsys commits again from then on.']
     now = repo.dirty()
     if now is None:
         return []
@@ -213,7 +238,7 @@ def _commit(ctx, snap, message):
                    f'branch; see `configsys plugin list`).', notes)
         return notes
     if not _has_ident(ctx, repo):
-        _note_once(ctx, 'ident', _no_ident(snap.name, snap.root), notes)
+        _note_once(ctx, 'ident', _no_ident(snap.name, repo), notes)
         return notes
     ok, why = _commit_paths(repo, [], changed, message, _made_by(ctx), hooks=False)
     if not ok:
@@ -223,9 +248,9 @@ def _commit(ctx, snap, message):
 
 
 def _commit_paths(repo, ident, paths, subject, body, hooks=True):
-    '''Stage and commit exactly `paths` (literal, through stdin). (ok, git's complaint). configsys's
-    own edits commit with `hooks=False` (`--no-verify`: a global pre-commit hook must not run on every
-    TUI write); your signing setting applies either way.'''
+    '''Commit exactly `paths` (literal). (ok, the tool's complaint). configsys's own edits commit
+    with `hooks=False` (git's `--no-verify`: a global pre-commit hook must not run on every TUI
+    write); your signing setting applies either way.'''
     return repo.commit_paths(paths, subject, body, hooks=hooks, ident=ident)
 
 
@@ -244,7 +269,7 @@ def _made_by(ctx, what='Made by configsys'):
 
 
 def _has_ident(ctx, repo):
-    '''Can git form an author and committer for the primary (config, or GIT_AUTHOR_* / EMAIL in the
+    '''Can the tool name an author for the primary (git: config, or GIT_AUTHOR_* / EMAIL in the
     environment)? Asked once per command.'''
     seen = ctx.__dict__.setdefault('_primarygit_ident', {})
     key = str(repo.root)
@@ -253,10 +278,10 @@ def _has_ident(ctx, repo):
     return seen[key]
 
 
-def _no_ident(name, root):
-    return (f'no git identity is set, so configsys left your changes to {name} uncommitted — set one '
-            f'(`git config --global user.name "Your Name"` and `user.email you@example.com`); commit '
-            f'these yourself in {root}, or they\'re offered as hand edits at your next push.')
+def _no_ident(name, repo):
+    return (f'no {repo.label} identity is set, so configsys left your changes to {name} uncommitted — '
+            f'set one ({repo.identity_how()}); commit these yourself in {repo.root}, or they\'re offered '
+            f'as hand edits at your next push.')
 
 
 # -- where the primary stands (phase 2: the Plugins row, the header chip, `plugin list`) ----------
@@ -279,7 +304,7 @@ def local_work(root, source=None):
     for uncommitted changes, commits no remote has, stashes, a repo with no remote at all, a checkout
     of a system configsys can't inspect yet (vcs.unsupported — counted as work), and a plugin
     authored in place (its `source:` IS this dir — `plugin init`). The guard every rmtree of a
-    plugin clone asks first (review-2026-11-2 A3). Best-effort: a git error reads as "can't tell",
+    plugin clone asks first (review-2026-11-2 A3). Best-effort: a tool error reads as "can't tell",
     which is reported as work (refuse rather than guess)."""
     from . import plugins as _plugins
     root = Path(root)
@@ -288,18 +313,18 @@ def local_work(root, source=None):
     lost = []
     if source is not None and _plugins.is_local_authored(source, root):
         lost.append('it is its own source (authored here, e.g. by `plugin init`) — the only copy')
-    from . import vcs
     system = vcs.detect(root)
     if system is None:
         return lost
     if vcs.unsupported(system):                        # can't look inside: refuse rather than guess
         return lost + [f'it is a {vcs.SYSTEMS[system].label} checkout configsys can\'t inspect yet, '
                        f'so whatever it holds counts as work']
+    tool = vcs.SYSTEMS[system].tool
     try:
-        repo = PrimaryRepo(root)
+        repo = vcs.BACKENDS[system](root)
         dirty = repo.dirty()
         if dirty is None:
-            return lost + ['git could not read its status']
+            return lost + [f'{tool} could not read its status']
         if dirty:
             lost.append(f'{len(dirty)} uncommitted change(s): {", ".join(sorted(dirty)[:5])}'
                         + (' …' if len(dirty) > 5 else ''))
@@ -307,26 +332,27 @@ def local_work(root, source=None):
             if not (line.startswith('no remote:') and lost):   # authored here / dirty already says it
                 lost.append(line)
     except Exception:                                  # noqa: BLE001
-        lost.append('git could not inspect it')
+        lost.append(f'{tool} could not inspect it')
     return lost
 
 
 def state(ctx):
-    '''The primary's `PrimaryState`, or None (no primary, not a git checkout, not on a branch, no
-    remote, --pretend). Local and cheap — `fetch` first to count what the remote has.'''
+    '''The primary's `PrimaryState`, or None (no primary, not a checkout configsys drives, not on a
+    branch, no remote, --pretend). Local and cheap — `fetch` first to count what the remote has.'''
     try:
         pr = primary_root(ctx)
         if pr is None:
             return None
-        repo = PrimaryRepo(pr[0])
+        repo = _open(pr[0], ctx)
         branch = repo.branch()
         if not branch:
             return None
-        first = not repo.has_ref(f'origin/{branch}')
+        upstream = repo.tracking(branch)
+        first = not repo.has_ref(upstream)
         if not first:
-            ahead, behind = repo.ahead_behind(f'origin/{branch}')
+            ahead, behind = repo.ahead_behind(upstream)
         elif repo.push_url():
-            ahead, behind = repo.count('HEAD'), 0                      # never pushed
+            ahead, behind = repo.count_head(), 0                       # never pushed
         else:
             return None
         return PrimaryState(pr[1], branch, ahead, behind, bool(repo.dirty()), first)
@@ -335,10 +361,10 @@ def state(ctx):
 
 
 def head(ctx):
-    '''The primary's HEAD commit, or None — so a caller can tell whether a push / undo moved it.'''
+    '''The primary's current revision, or None — so a caller can tell whether a push / undo moved it.'''
     try:
         pr = primary_root(ctx)
-        return (PrimaryRepo(pr[0]).head() or None) if pr else None
+        return (_open(pr[0], ctx).head() or None) if pr else None
     except Exception:                                  # noqa: BLE001
         return None
 
@@ -351,7 +377,7 @@ def fetch(ctx):
         pr = primary_root(ctx)
         if pr is None:
             return False
-        repo = PrimaryRepo(pr[0])
+        repo = _open(pr[0], ctx)
         url = repo.push_url()
         return bool(url) and _fetch(repo, url, interactive=False).ok
     except Exception:                                  # noqa: BLE001
@@ -607,12 +633,14 @@ def _source_host(source):
     return m.group(1) if m else source
 
 
-# A refused fetch / push: (what git says, in lower case) -> the words for it, with the fix for the host
-# it lives on. First match wins: a "denied" 403 must not read as "offline?", and a branch rule's
-# `[remote rejected]` is not the `[rejected]` of a race. The words are filled from {name} {host}
-# {source} {root} {said} (git's first line) {add_key} (where to add an SSH key) {sign_in}.
+# A refused fetch / push: (what the tool says, in lower case — git's, hg's, jj's) -> the words for it,
+# with the fix for the host it lives on. First match wins: a "denied" 403 must not read as "offline?",
+# and a branch rule's `[remote rejected]` is not the `[rejected]` of a race. The words are filled from
+# {name} {host} {source} {root} {said} (the tool's first line) {tool} {add_key} (where to add an SSH
+# key) {sign_in}.
 _FAILURES = (
-    (('permission to', 'denied to', 'error: 403', 'returned error: 403', '[remote rejected]'),
+    (('permission to', 'denied to', 'error: 403', 'returned error: 403', '[remote rejected]',
+      'http error 403', 'pretxnchangegroup hook', 'prechangegroup hook'),
      '{name}: {host} refused the push — your account can\'t write to {source}, or a branch rule there '
      'blocked it ("{said:.120}"). Nothing was pushed. Check it is your own repository (`configsys '
      'plugin set-source {name} …` points at another), then push again.'),
@@ -623,15 +651,18 @@ _FAILURES = (
      '{name}: {host} refused this machine\'s SSH key. Add a key to your account ({add_key}), or load '
      'yours into ssh-agent (`ssh-add`), then push again.'),
     (('authentication failed', 'could not read username', 'terminal prompts disabled',
-      'invalid username or password'),
+      'invalid username or password', 'http authorization required', 'authorization failed',
+      'http error 401'),
      '{name}: {host} wants you signed in. {sign_in}, then push again.'),
-    (('repository not found', 'does not appear to be a git repository'),
+    (('repository not found', 'does not appear to be a git repository', 'http error 404',
+      'no suitable response from remote hg', 'not found!'),
      '{name}: {source} doesn\'t exist yet (or you can\'t reach it). Create an empty repository there, '
      'then push again.'),
     (('could not resolve host', 'network is unreachable', 'connection timed out', 'connection refused',
-      'unable to access'),
+      'unable to access', 'name or service not known', 'error: <urlopen error'),
      '{name}: couldn\'t reach {host} — offline? Nothing was pushed; try again later.'),
-    (('fetch first', 'non-fast-forward', '[rejected]'),
+    (('fetch first', 'non-fast-forward', '[rejected]', 'push creates new remote head',
+      'unexpectedly moved on the remote'),
      '{name}: another machine pushed while this push ran. Nothing was lost — run `configsys plugin '
      'push` again to combine and push.'),
 )
@@ -641,28 +672,33 @@ _SIGN_IN_CLI = {'github.com': ('gh', 'Run `gh auth login` and `gh auth setup-git
                 'gitlab.com': ('glab', 'Run `glab auth login`')}
 
 
-def explain_git_failure(text, *, name, root, source):
-    '''A refused fetch or push, in plain words with the fix for the host it lives on (_FAILURES).'''
+def explain_git_failure(text, *, name, root, source, tool='git'):
+    '''A refused fetch or push, in plain words with the fix for the host it lives on (_FAILURES).
+    `tool` is the version-control tool that said `text`.'''
     import shutil
     t = (text or '').lower()
-    said = _printable(next((ln.strip() for ln in (text or '').splitlines() if ln.strip()), 'git failed'))
+    said = _printable(next((ln.strip() for ln in (text or '').splitlines() if ln.strip()), f'{tool} failed'))
     host = _source_host(source)
     cli = _SIGN_IN_CLI.get(host)
-    facts = {'name': name, 'host': host, 'source': source, 'root': root, 'said': said,
+    facts = {'name': name, 'host': host, 'source': source, 'root': root, 'said': said, 'tool': tool,
              'add_key': _ADD_KEY.get(host, f'your account settings on {host}'),
              'sign_in': cli[1] if cli and shutil.which(cli[0]) else
              'Set up an SSH key, or a git credential helper with a token'}
     words = next((w for needles, w in _FAILURES if any(n in t for n in needles)),
-                 '{name}: git said "{said:.160}" (in {root}).')
+                 '{name}: {tool} said "{said:.160}" (in {root}).')
     return words.format(**facts)
 
 
 
 
-def _intact(name, root, branch):
+def _intact(name, repo, branch):
     return (f'{name}: nothing was pushed, and your work is committed here as it was. To finish by '
-            f'hand: `cd {root} && git pull --rebase origin {branch}`, settle the files git names, '
-            f'`git rebase --continue`, then `git push`.')
+            f'hand: {repo.finish_by_hand(branch)}.')
+
+
+def _failed(repo, r, *, name, source):
+    '''A refused fetch / push (`r`, the tool's run) in plain words.'''
+    return explain_git_failure(r.stderr or r.stdout, name=name, root=repo.root, source=source, tool=repo.tool)
 
 
 def _primary(ctx):
@@ -691,24 +727,27 @@ def push(ctx, ui=None):
                        'your local config, `configsys plugin bless <source>` names an existing one.']
     decls, decl, name, root = found
     if getattr(ctx.runner, 'pretend', False):
-        return True, _pretend_preview(name, root, decl['source'])
-    if not Git.holds(root):
-        return False, [f'{name} isn\'t synced here yet — `configsys plugin sync` first.'
-                       if not root.exists() else f'{name} ({root}) isn\'t a git repository.']
-    return _PushSession(ctx, ui or PushUI(), decls, decl, name, root).run()
+        return True, _pretend_preview(name, root, decl['source'], ctx)
+    repo = _open(root, ctx)
+    if repo is None:
+        system = vcs.detect(root) if root.exists() else None
+        return False, [f'{name} isn\'t synced here yet — `configsys plugin sync` first.' if not root.exists()
+                       else f'{name} ({root}): {vcs.unsupported(system)}.' if system
+                       else f'{name} ({root}) isn\'t a repository configsys can push.']
+    return _PushSession(ctx, ui or PushUI(), decls, decl, name, root, repo).run()
 
 
 class _PushSession:
-    '''One `plugin push` over the primary's `PrimaryRepo` (primary-23): `STEPS` run in order, each
+    '''One `plugin push` over the primary's backend (primary-23): `STEPS` run in order, each
     returning None to go on, or the (ok, [lines]) that ends the push; `lines` collects what each step
     said on the way.'''
 
     STEPS = ('remote', 'follow_branch', 'preflight', 'hand_edits', 'fetch', 'overlap', 'incoming',
              'combine', 'confirm_and_send')
 
-    def __init__(self, ctx, ui, decls, decl, name, root):
+    def __init__(self, ctx, ui, decls, decl, name, root, repo=None):
         self.ctx, self.ui, self.decls, self.decl, self.name, self.root = ctx, ui, decls, decl, name, root
-        self.repo = PrimaryRepo(root)
+        self.repo = repo or PrimaryRepo(root)
         self.source = decl['source']
         self.lines = []
         self.url = self.branch = self.upstream = None
@@ -743,34 +782,31 @@ class _PushSession:
         from . import plugins
         repo, name, root, ui = self.repo, self.name, self.root, self.ui
         ref = self.decl.get('ref')
-        head_ref = repo.text('rev-parse', '--abbrev-ref', 'origin/HEAD')
-        target = (head_ref[len('origin/'):] if head_ref.startswith('origin/') else '') or 'main'
+        target = repo.remote_default_branch() or 'main'
         self.lines.append(f'{name} is pinned to {ref or "a fixed commit"}, so your other machines stay '
                           f'frozen there and a push wouldn\'t reach them (configsys never tags for you).')
         if not ui.ask(question('switch-branch', name=name, ref=ref, branch=target)):
             return self.end(False, f'Left as is. To publish anyway, tag and push it yourself in {root}, '
                                    f'then `configsys plugin update {name} --ref <tag>` on each machine.')
-        was = repo.text('rev-parse', 'HEAD')           # switch first; write `ref:` only once it worked
+        was = repo.head()                              # switch first; write `ref:` only once it worked
         # through the primary's OWN repo (scrubbed env: never the dotfiles repo a `yadm enter` points
         # GIT_DIR at), the primary alone — not a plugins.sync fan-out that also moved locked
         # transitive plugins (A13 / primary-05)
         why = None
         fetched = _fetch(repo, self.url, ui.interactive)
         if not fetched.ok:
-            why = explain_git_failure(fetched.stderr or fetched.stdout, name=name, root=root,
-                                      source=self.source)
+            why = _failed(repo, fetched, name=name, source=self.source)
         elif _verify(self.ctx):
-            r = repo.git('log', '--format=%G? %h', f'{was}..origin/{target}')
-            if not r.ok or any(ln.strip() and not ln.startswith('G ') for ln in r.stdout.splitlines()):
+            sigs = repo.signatures(was, repo.tracking(target))
+            if sigs is None or not all(good for good, _line in sigs):
                 why = plugins.sync_note(name, 'unsigned', self.ctx.paths.plugins_dir, primary=True)
         if why is None:
-            co = repo.git('checkout', '--quiet', target)
-            ff = repo.git('merge', '--ff-only', '--quiet', f'origin/{target}') if co.ok else co
-            if not (co.ok and ff.ok):
-                why = f'{name}: could not switch to {target} ({_err(ff)}).'
+            switched, said = repo.switch_branch(target)
+            if not switched:
+                why = f'{name}: could not switch to {target} ({said}).'
         if why is not None:
-            if was and (repo.branch() or repo.text('rev-parse', 'HEAD') != was):
-                repo.git('checkout', '--quiet', '--detach', was)   # half switched: back where it was pinned
+            if was and (repo.branch() or repo.head() != was):
+                repo.detach(was)                       # half switched: back where it was pinned
             return self.end(False, why, f'{name} is still pinned to {ref or "its commit"}; your config '
                                         f'is unchanged.')
         self.decl['ref'] = target
@@ -782,15 +818,14 @@ class _PushSession:
 
     def preflight(self):
         '''What stops a push before anything is touched: a half-done merge / rebase, no committer.'''
-        name, root = self.name, self.root
+        name = self.name
         busy = self.repo.in_progress()
         if busy:
             return self.end(False, f'{name} is in the middle of a {busy}, so nothing was pushed. Finish '
-                                   f'it, or `git -C {root} {busy} --abort`, then push again.')
+                                   f'it, or {self.repo.abort_hint(busy)}, then push again.')
         if not _has_ident(self.ctx, self.repo):        # combining and your edits need a committer
-            return self.end(False, f'{name}: no git identity is set, so nothing was pushed — set one (`git '
-                                   f'config --global user.name "Your Name"` and `user.email '
-                                   f'you@example.com`), then push again.')
+            return self.end(False, f'{name}: no {self.repo.label} identity is set, so nothing was pushed — '
+                                   f'set one ({self.repo.identity_how()}), then push again.')
         return None
 
     def hand_edits(self):
@@ -819,12 +854,11 @@ class _PushSession:
         # to is also one you can fetch from here — the https fetch url may need a sign-in you don't have
         fetched = _fetch(self.repo, self.url, self.ui.interactive)
         if not fetched.ok:
-            return self.end(False, explain_git_failure(fetched.stderr or fetched.stdout, name=self.name,
-                                                       root=self.root, source=self.source))
-        self.upstream = f'origin/{self.branch}'
+            return self.end(False, _failed(self.repo, fetched, name=self.name, source=self.source))
+        self.upstream = self.repo.tracking(self.branch)
         self.first = not self.repo.has_ref(self.upstream)
         if self.first:                                 # an empty remote: this is the first push
-            self.ahead, self.behind = self.repo.count('HEAD'), 0
+            self.ahead, self.behind = self.repo.count_head(), 0
         else:
             self.ahead, self.behind = self.repo.ahead_behind(self.upstream)
         if not self.ahead:
@@ -874,15 +908,15 @@ class _PushSession:
     def _unsigned_incoming(self):
         if not _verify(self.ctx):                      # primary-verify: signed — check before combining
             return None
-        r = self.repo.git('log', '--format=%G? %h %s', f'HEAD..{self.upstream}')
-        bad = ([_printable(ln[2:]) for ln in r.stdout.splitlines() if ln.strip() and not ln.startswith('G ')]
-               if r.ok else ['(could not read them)'])
+        sigs = self.repo.signatures(self.repo.head(), self.upstream)
+        bad = ([_printable(line) for good, line in sigs if not good] if sigs is not None
+               else ['(could not read them)'])
         if not bad:
             return None
+        hint = self.repo.signature_hint('HEAD', self.upstream)
         return (f'{self.name}: your remote has {_count(len(bad), "commit")} without a good signature from a '
                 f'key you trust ({"; ".join(bad[:3])}{" …" if len(bad) > 3 else ""}), so nothing was '
-                f'combined or pushed (primary-verify: signed). Look at them: `git -C {self.root} log '
-                f'--show-signature HEAD..{self.upstream}`.')
+                f'combined or pushed (primary-verify: signed).' + (f' Look at them: {hint}.' if hint else ''))
 
     def _locked(self):
         from . import plugins
@@ -900,7 +934,7 @@ class _PushSession:
             return None
         repo = self.repo
         self.ui.progress(f'combining {self.name} with your other machines\' changes …')
-        self.head = repo.text('rev-parse', 'HEAD')
+        self.head = repo.head()
         # an IGNORED file of yours (a secret a `.cfs/.gitignore` keeps out of git) that the other
         # machine now tracks would be replaced by the combine — or deleted by a Stop, as "not in
         # HEAD". Move it aside first; a Stop / failure / "don't push" puts it back, a push says where
@@ -923,25 +957,25 @@ class _PushSession:
         commits, files = _outgoing(repo, None if first else upstream)
         warn = None
         if _verify(self.ctx) and commits:              # primary-verify: signed — your OWN outgoing ones
-            r = repo.git('log', '--format=%G?', *([f'{upstream}..HEAD'] if not first else ['HEAD']))
-            unsigned = sum(1 for ln in r.stdout.split() if ln != 'G') if r.ok else 0
+            sigs = repo.signatures(None if first else upstream, repo.head())
+            unsigned = sum(1 for good, _line in sigs if not good) if sigs is not None else 0
             if unsigned:                               # (G5 / primary-21) — they'd be refused elsewhere
                 verb = 'is not' if unsigned == 1 else 'are not'
+                how = (f'set `commit.gpgsign` in {root}' if repo.can(vcs.base.SIGNATURES)
+                       else f'{repo.label} commits carry no signature configsys can check')
                 warn = (f'{unsigned} of these {verb} signed — your other machines (primary-verify: signed) '
-                        f'will refuse them; set `commit.gpgsign` in {root}')
+                        f'will refuse them; {how}')
         if not self.ui.ask(question('confirm-push', name=name, items=commits, files=files,
-                                    details=_outgoing_words(root, None if first else upstream),
+                                    details=_outgoing_words(root, None if first else upstream, repo=repo),
                                     source=self.source, detail=warn)):
             return self.end(False, *self._take_back_combine())
         self.lines += _settle_aside(repo, name, self.aside, keep_theirs=True)
         self.ui.progress(f'pushing {name} …')
-        pushed = repo.git('push', '--quiet', 'origin', f'HEAD:refs/heads/{self.branch}',
-                          env=repo.network_env(self.ui.interactive))
+        pushed = repo.push(self.branch, self.ui.interactive)
         if not pushed.ok:
-            return self.end(False, explain_git_failure(pushed.stderr or pushed.stdout, name=name, root=root,
-                                                       source=self.source))
+            return self.end(False, _failed(repo, pushed, name=name, source=self.source))
         if first:
-            repo.git('branch', '--quiet', f'--set-upstream-to={upstream}')
+            repo.set_upstream(self.branch)
         return self.end(True, f'pushed {_count(self.ahead)} to {self.source}. Your other machines get '
                               f'{_them(self.ahead)} on their next `configsys plugin sync`.')
 
@@ -950,17 +984,16 @@ class _PushSession:
         your uncommitted edits stay) — declining must not leave the other machines' changes checked
         out here, unannounced (primary-13). -> the lines to end with.'''
         name = self.name
-        if not self.head or self.repo.text('rev-parse', 'HEAD') == self.head:
+        if not self.head or self.repo.head() == self.head:
             return [f'{name}: not pushed — your changes stay committed here.']
-        back = self.repo.git('reset', '--keep', '--quiet', self.head)
+        back = self.repo.reset_keep(self.head)
         if back.ok:
             return _settle_aside(self.repo, name, self.aside, keep_theirs=False) + [
                 f'{name}: not pushed — your changes stay committed here, and what your other machines '
                 f'pushed was not combined in (`configsys plugin push` combines it again).']
         return _settle_aside(self.repo, name, self.aside, keep_theirs=True) + [
             f'{name}: not pushed — but what your other machines pushed is combined in here (putting it '
-            f'back failed: {_printable(_err(back))}); `git -C {self.root} reset --keep {self.head[:12]}` '
-            f'takes it back.']
+            f'back failed: {_printable(_err(back))}); {self.repo.reset_hint(self.head)} takes it back.']
 
 
 # -- seeing and undoing configsys's own commits (review-2026-11 G2: `plugin log` / `plugin undo`, Plugins `H`) --
@@ -987,53 +1020,25 @@ def history(ctx, n=10):
     synced primary on a branch). Local only — "pushed" is as of the last fetch.'''
     try:
         found = _primary(ctx)
-        if found is None or not Git.holds(found[3]):
+        repo = _open(found[3], ctx) if found is not None else None
+        if repo is None:
             return None
-        name, repo = found[2], PrimaryRepo(found[3])
+        name = found[2]
         branch = repo.branch()
         if not branch:
             return None
-        upstream = f'origin/{branch}'
-        unpushed = set((repo.text('rev-list', 'HEAD', f'^{upstream}') if repo.has_ref(upstream)
-                        else repo.text('rev-list', 'HEAD')).split())
+        upstream = repo.tracking(branch)
+        unpushed = repo.local_ids(upstream if repo.has_ref(upstream) else None)
         changes = []
-        for sha, short, date, parents, subject, body, names in _log(repo, n):
+        for sha, short, date, parents, subject, body, names in repo.log_entries(n):
             m = re.search(re.escape(_MADE_BY) + r' on (.+?)\.?$', body, re.M)
             changes.append(Change(sha, short, date, _printable(subject), tuple(map(_printable, names)),
                                   sha not in unpushed,
-                                  _MADE_BY in body and len(parents.split()) == 1,
+                                  _MADE_BY in body and len(parents) == 1,
                                   _printable(m.group(1)) if m else ''))
         return name, changes
     except Exception:                                  # noqa: BLE001 — best-effort, never a crash
         return None
-
-
-def _log(repo, n):
-    '''[(sha, short, date, parents, subject, body, (files…))] for the last `n` commits — ONE `git log`
-    (primary-19: not a `diff-tree` per commit). With `-z` every record and file name ends in NUL, which
-    no commit message or file name can hold, and each file comes as a `:<modes> <blobs> <status>`
-    token then its name — so a header is any token in a token's place that isn't one, and a body
-    holding `\\x1e` / `\\x1f` (the old separators, remote-controlled) splits nothing. Files as
-    `diff-tree --root -r` listed them: a merge lists none. (No `--no-abbrev`: it would make `%h` the
-    full sha too; the raw lines' abbreviated blob ids are never read.)'''
-    out = repo.git('log', f'-n{int(n)}', '-z', '--raw', '--no-renames', '--root', '--no-show-signature',
-                   '--format=%H %h %as %P%n%s%n%b')
-    recs, toks, i = [], out.out.split(b'\0') if out.ok else [], 0
-    while i < len(toks):
-        tok = toks[i]
-        if recs and tok.lstrip(b'\n').startswith(b':'):     # one changed file: its raw line, its name
-            if i + 1 < len(toks) and toks[i + 1]:
-                recs[-1][-1].append(os.fsdecode(toks[i + 1]))
-            i += 2
-            continue
-        i += 1
-        head, _nl, rest = tok.decode('utf-8', 'surrogateescape').lstrip('\n').partition('\n')
-        fields = head.split(' ')
-        if len(fields) < 3:                            # the trailing empty token
-            continue
-        subject, _nl, body = rest.partition('\n')
-        recs.append((fields[0], fields[1], fields[2], ' '.join(fields[3:]), subject, body, []))
-    return [r[:-1] + (tuple(r[-1]),) for r in recs]
 
 
 def undoable(changes):
@@ -1043,7 +1048,7 @@ def undoable(changes):
 
 def undo(ctx, confirm=None):
     '''Take back the newest edit configsys committed to the primary. Not pushed yet and the last
-    commit: it is simply dropped (`git reset --keep`, so your uncommitted edits stay; the reflog still
+    commit: it is simply dropped (git: `reset --keep`, so your uncommitted edits stay; the reflog still
     has it). Otherwise it is reverted by a new commit, "Undo: <what it did>" — which is itself
     undoable, so undo twice is redo. Refused while you have uncommitted edits to its files, or staged
     changes, or the primary is mid-merge. `confirm(change)` may say no. (ok, [lines]).'''
@@ -1059,13 +1064,13 @@ def undo(ctx, confirm=None):
         how = 'drop' if (change is changes[0] and not change.pushed) else 'revert'
         return True, [f'[pretend] would {how} {change.short} {change.subject} ({", ".join(change.files)}) '
                       f'— saving any file it added under <state>/undo/{change.short}/ first']
-    repo = PrimaryRepo(_primary(ctx)[3])
+    repo = _open(_primary(ctx)[3], ctx)
     busy = repo.in_progress()
     if busy:
-        return False, [f'{name} is in the middle of a {busy} — finish it, or `git -C {repo.root} {busy} '
-                       f'--abort`, then undo again.']
+        return False, [f'{name} is in the middle of a {busy} — finish it, or {repo.abort_hint(busy)}, '
+                       f'then undo again.']
     yours = sorted((repo.dirty() or set()) & set(change.files))
-    staged = repo.text('diff', '--cached', '--name-only')
+    staged = repo.staged()
     if yours or staged:
         what = ', '.join(yours) if yours else 'changes staged by hand'
         return False, [f'{name}: you have uncommitted edits ({what}), so "{change.subject}" was not '
@@ -1077,22 +1082,20 @@ def undo(ctx, confirm=None):
     # first so the undo never deletes the only copy (A13 / primary-08)
     saved = _save_added(ctx, repo, change)
     if change is changes[0] and not change.pushed:
-        r = repo.git('reset', '--keep', '--quiet', 'HEAD~1')
+        r = repo.drop_head()
         if not r.ok:
             return False, [f'{name}: could not undo "{change.subject}": {_err(r)}']
+        kept = repo.recover_hint()
         return True, [f'{name}: undid "{change.subject}" ({change.short}) — it was never pushed, so it is '
-                      f'simply gone (`git -C {repo.root} reflog` still has it).'] + saved
+                      f'simply gone' + (f' ({kept}).' if kept else '.')] + saved
     if not _has_ident(ctx, repo):
-        return False, [_no_ident(name, repo.root)]
-    r = repo.git('revert', '--no-commit', change.sha)
-    if not r.ok:
-        repo.git('revert', '--abort')
+        return False, [_no_ident(name, repo)]
+    ok, why, where = repo.revert(change.sha, f'Undo: {change.subject}', _made_by(ctx))
+    if not ok and where == 'conflict':
         return False, [f'{name}: "{change.subject}" can\'t be undone cleanly — later changes build on '
-                       f'it ({_err(r)}). Nothing changed.']
-    c = repo.git('commit', '--quiet', '--no-verify', '-m', f'Undo: {change.subject}', '-m', _made_by(ctx))
-    if not c.ok:
-        repo.git('revert', '--abort')
-        return False, [f'{name}: could not commit the undo: {_err(c)}']
+                       f'it ({why}). Nothing changed.']
+    if not ok:
+        return False, [f'{name}: could not commit the undo: {why}']
     return True, [f'{name}: undid "{change.subject}" ({change.short}) with a new commit, '
                   f'"Undo: {change.subject}"' + ('' if not change.pushed else ' — `plugin push` shares it.')
                   ] + saved
@@ -1101,56 +1104,49 @@ def undo(ctx, confirm=None):
 def _save_added(ctx, repo, change):
     '''Copy the files `change` ADDED, as committed, to `<state>/undo/<short sha>/<path>` -> the note
     lines ([] when it added none).'''
-    r = repo.git('diff-tree', '--no-commit-id', '--name-only', '-r', '-z', '--diff-filter=A', change.sha)
-    added = [os.fsdecode(p) for p in (r.out.split(b'\0') if r.ok else []) if p]
+    added = repo.added_files(change.sha)
     if not added:
         return []
     dest = Path(ctx.paths.state_dir) / 'undo' / change.short
     for rel in added:
-        blob = repo.git('show', f'{change.sha}:{rel}')
-        if not blob.ok:
+        blob = repo.show(change.sha, rel)
+        if blob is None:
             continue
         target = dest / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(blob.out)
+        target.write_bytes(blob)
     return [f'  the {len(added)} file(s) it added leave the primary — a copy of each is saved in {dest}']
 
 
 def _outgoing(repo, upstream):
-    '''([commit lines], [files]) that a push would send: what HEAD has that `upstream` lacks (every
-    commit and file when there is no upstream yet).'''
-    span = [f'{upstream}..HEAD'] if upstream else ['HEAD']
-    log = repo.git('log', '--format=%h %s', *span)
-    commits = [ln for ln in log.stdout.splitlines() if ln.strip()] if log.ok else []
-    diff = (repo.git('diff', '--name-only', '-z', f'{upstream}...HEAD') if upstream
-            else repo.git('ls-tree', '-r', '--name-only', '-z', 'HEAD'))
-    files = sorted(os.fsdecode(p) for p in diff.out.split(b'\0') if p) if diff.ok else []
-    return commits, files
+    '''([commit lines], [files]) that a push would send: what the checkout has that `upstream` lacks
+    (every commit and file when there is no upstream yet).'''
+    return repo.log_lines(upstream), repo.outgoing_files(upstream)
 
 
-def _outgoing_words(root, upstream, commits=False):
+def _outgoing_words(root, upstream, commits=False, repo=None):
     '''The ↑ section a push would send (review.outgoing), as the lines `plugin diff` prints for it —
     each file, and what it changes in words — without its title (and, unless `commits`, its commits).
     Read-only; [] when it can't be read.'''
     try:
         from . import review
-        sec = review.outgoing(root, upstream)
+        sec = review.outgoing(root, upstream, repo=repo)
         return [t for _k, t in review.render([sec], heading=False, commits=commits)]
     except Exception:                                  # noqa: BLE001 — the plain file list still shows
         return []
 
 
-def _pretend_preview(name, root, source):
+def _pretend_preview(name, root, source, ctx=None):
     '''What `plugin push` would send, as of the last fetch — read-only (no fetch, no commit): its
     commits, then each file with what it changes in words (the ↑ section `plugin diff` shows).'''
     tag = '[pretend]'
-    if not Git.holds(root):
+    repo = _open(root, ctx)
+    if repo is None:
         return [f'{tag} {name} isn\'t synced here — nothing would be pushed']
-    repo = PrimaryRepo(root)
     branch = repo.branch()
     if not branch:
         return [f'{tag} {name} is pinned to a tag or commit — a push would offer to follow its branch first']
-    upstream = f'origin/{branch}'
+    upstream = repo.tracking(branch)
     has_up = repo.has_ref(upstream)
     commits, files = _outgoing(repo, upstream if has_up else None)
     if not commits:
@@ -1159,7 +1155,7 @@ def _pretend_preview(name, root, source):
     out = [f'{tag} would push {_count(len(commits))} to {source} (as of the last fetch'
            + (f'; {_count(behind)} from your other machines would be combined first' if behind else '')
            + '):']
-    words = _outgoing_words(root, upstream if has_up else None, commits=True)
+    words = _outgoing_words(root, upstream if has_up else None, commits=True, repo=repo)
     if words:
         out += [f'{tag} {_printable(ln)}' for ln in words]
     else:
@@ -1169,49 +1165,11 @@ def _pretend_preview(name, root, source):
     return out + [f'{tag} nothing sent']
 
 
-def _merge_driver(repo):
-    '''(git -c options, notes file) that make `humerge` git's merge driver for `*.hu` for one command —
-    nothing is configured permanently. The attributes file carries your own global one along; the
-    driver appends what's worth telling you to the notes file.'''
-    import sys
-    tmp = _scratch(repo)
-    attrs = tmp / 'attributes'
-    own = repo.text('config', '--path', 'core.attributesFile')
-    own = Path(own) if own else \
-        Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'git' / 'attributes'
-    try:
-        prior = own.read_text(encoding='utf-8') if own.is_file() else ''
-    except OSError:
-        prior = ''
-    attrs.write_text(prior + ('\n' if prior and not prior.endswith('\n') else '') + '*.hu merge=configsys\n',
-                     encoding='utf-8')
-    notes = tmp / 'notes'
-    notes.write_text('', encoding='utf-8')
-    # Git runs the driver from the top of the primary's work tree, and `python -m` would put that
-    # directory first on sys.path — so a `subprocess.py` or `configsys/` committed to the primary by
-    # whoever can push to its remote would run as you. Isolated mode (-I: no cwd, no PYTHON* env,
-    # no user site) plus an explicit path to this configsys keeps every import ours.
-    pkg = str(Path(__file__).resolve().parent.parent)
-    boot = (f'import sys; sys.path.insert(0, {pkg!r}); from configsys.humerge import main; '
-            f'sys.exit(main(sys.argv[1:]))')
-    command = (f'{shlex.quote(sys.executable)} -I -c {shlex.quote(boot)} '
-               f'{shlex.quote(str(notes))} %O %A %B %P %L')
-    return ['-c', 'merge.configsys.name=configsys .hu merge', '-c', f'merge.configsys.driver={command}',
-            '-c', f'core.attributesFile={attrs}'], notes
-
-
-def _scratch(repo):
-    '''configsys's scratch dir inside the primary's git dir (a gitlink `.git` file — a worktree or
-    submodule primary — resolved by git), removed again when the combine ends.'''
-    gd = repo.text('rev-parse', '--absolute-git-dir')
-    tmp = (Path(gd) if gd else repo.root / '.git') / 'configsys-merge'
-    tmp.mkdir(exist_ok=True)
-    return tmp
-
-
 def _driver_notes(notes):
-    '''The merge driver's notes, each once and safe to show: they carry file names and plugin
+    '''The structural merge's notes, each once and safe to show: they carry file names and plugin
     sources / refs from the remote, so a terminal escape in one goes out as `\\xNN` (primary-11).'''
+    if notes is None:
+        return []
     try:
         seen = []
         for ln in notes.read_text(encoding='utf-8', errors='replace').splitlines():
@@ -1225,85 +1183,66 @@ def _driver_notes(notes):
 
 
 def _combine(ctx, ui, name, repo, branch, upstream):
-    '''Put this machine's commits on top of the remote's, as one undoable step: your uncommitted
-    edits are set aside first (they don't overlap what came in — `push` asked about any that do), and
-    on ANY way out that isn't a combined result — a stop, a git failure, an exception, Ctrl-C — HEAD is
-    put back, any half-done rebase or merge is undone and your edits come back (an exception is then
-    re-raised). Returns (ok, [lines]).'''
-    head = repo.text('rev-parse', 'HEAD')
-    stashed = None                                     # the stash COMMIT we made (by identity, never stash@{0})
-    if repo.dirty():
-        before = _stash_top(repo)
-        if not repo.git('stash', 'push', '--include-untracked', '--quiet', '-m', 'configsys plugin push').ok:
+    '''Put this machine's commits on top of the remote's, as one undoable step (the backend's
+    `Combine`): your uncommitted edits are set aside first (they don't overlap what came in — `push`
+    asked about any that do), and on ANY way out that isn't a combined result — a stop, a tool failure,
+    an exception, Ctrl-C — the checkout is put back, any half-done combine undone and your edits come
+    back (an exception is then re-raised). Returns (ok, [lines]).'''
+    head = repo.head()
+    cb = repo.combine(upstream)
+    try:
+        if not cb.set_aside():
             return False, [f'{name}: could not set your uncommitted edits aside, so nothing was combined '
                            f'or pushed.']
-        after = _stash_top(repo)
-        # a "dirty" tree git can't stash (a submodule with untracked content: ` M sub`, exit 0, nothing
-        # saved) made no entry — popping stash@{0} then applied and dropped YOUR older stash (A13 /
-        # primary-06)
-        stashed = after if after and after != before else None
-    try:
-        ok, lines = _replay(ctx, ui, name, repo, upstream)
-    except BaseException:
-        _restore(repo, head)
-        _unstash(repo, name, stashed)
-        raise
-    finally:                                           # the driver's notes + copies of your files
-        import shutil
-        shutil.rmtree(_scratch(repo), ignore_errors=True)
-    if not ok:
-        _restore(repo, head)
-        return False, lines + _unstash(repo, name, stashed) + [_intact(name, repo.root, branch)]
-    return True, lines + _unstash(repo, name, stashed)
+        try:
+            ok, lines = _replay(ctx, ui, name, cb)
+        except BaseException:
+            cb.restore(head)
+            cb.bring_back()
+            raise
+        if not ok:
+            cb.restore(head)
+            return False, lines + _brought_back(name, cb) + [_intact(name, repo, branch)]
+        return True, lines + _brought_back(name, cb)
+    finally:                                           # the merge's notes + copies of your files
+        cb.cleanup()
 
 
-def _restore(repo, head):
-    '''Undo a half-done rebase / merge and put HEAD (and the tree) back at `head`. Your own
-    uncommitted edits are in the stash by now, and an ignored file the remote now tracks was moved
-    aside by push (_set_aside) — the reset would delete it as "not in HEAD" otherwise.'''
-    busy = repo.in_progress()
-    if busy in ('rebase', 'merge'):
-        repo.git(busy, '--abort')
-    if repo.text('rev-parse', 'HEAD') != head or repo.dirty():
-        repo.git('reset', '--hard', '--quiet', head)
+def _brought_back(name, cb):
+    kept = cb.bring_back()
+    return [] if kept is None else [
+        f'{name}: your uncommitted edits don\'t apply cleanly over the combined result, so they are kept '
+        f'{kept} brings them back to settle.']
 
 
-def _replay(ctx, ui, name, repo, upstream):
-    '''The combine itself, on a clean tree. A clean replay is a rebase — with `.hu` files merged key
-    by key (`humerge`, so two machines adding picks to their own columns is no conflict). When the
-    replay still hits a conflict it is backed out, each conflict is asked about — per key in a `.hu`
-    file (a `value` question), per file otherwise (a `file` question) — and the two sides are merged with
-    those answers. (ok, [lines]); on not-ok the caller restores.'''
-    root = repo.root
-    driver_opts, notes = _merge_driver(repo)
-    rebased = repo.git(*driver_opts, 'rebase', '--quiet', upstream)
-    if rebased.ok:
-        return True, [f'{name}: {n}' for n in _driver_notes(notes)]
-    conflicted = repo.unmerged()
-    repo.git('rebase', '--abort')
-    _driver_notes(notes)
-    if not conflicted:
-        return False, [f'{name}: could not combine with the remote: {_printable(_err(rebased))}']
-    merged = repo.git(*driver_opts, 'merge', '--no-ff', '--no-commit', '--quiet', upstream)
-    conflicted = repo.unmerged() if not merged.ok else []
-    if not merged.ok and not conflicted:
-        return False, [f'{name}: could not combine with the remote: {_printable(_err(merged))}']
-    renamed = _type_renames(repo, conflicted, upstream)   # `x~HEAD` → x: a file whose type differs
+def _replay(ctx, ui, name, cb):
+    '''The combine itself, on a clean tree. A clean replay needs no question — with `.hu` files merged
+    key by key (`humerge`, so two machines adding picks to their own columns is no conflict) where the
+    backend has a merge hook. When it still hits a conflict, each conflict is asked about — per key in
+    a `.hu` file (a `value` question), per file otherwise (a `file` question) — and the two sides are
+    settled with those answers. (ok, [lines]); on not-ok the caller restores.'''
+    root = cb.repo.root
+    status, conflicted, said = cb.replay()
+    if status == 'clean':
+        return True, [f'{name}: {n}' for n in _driver_notes(cb.notes)]
+    if status == 'failed':
+        return False, [f'{name}: could not combine with the remote: {_printable(said)}']
+    renamed = cb.type_renames(conflicted)              # git's `x~HEAD` → x: a file whose type differs
     conflicted = [p for p in conflicted if p not in renamed]
     conflicted += sorted(x for x in set(renamed.values()) if x not in conflicted)   # x became a folder
     for i, path in enumerate(conflicted):
         if path in renamed.values():                   # asked once, settled as one file
             twin = next(r for r, p in renamed.items() if p == path)
-            if not _settle_type_change(ui, name, repo, path, twin, i, len(conflicted)):
+            if not _settle_type_change(ui, name, cb, path, twin, i, len(conflicted)):
                 return False, []
             continue
-        settled = _settle_hu(ui, name, repo, path, i, len(conflicted))
+        settled = _settle_hu(ui, name, cb, path, i, len(conflicted))
         if settled == 'done':
             continue
-        choice = settled or ui.ask(question('file', name=name, path=path, detail=_what_changed(repo, path),
+        choice = settled or ui.ask(question('file', name=name, path=path, detail=_what_changed(cb, path),
                                             index=i, count=len(conflicted)))
         if choice in ('mine', 'theirs'):
-            _take(repo, path, 'ours' if choice == 'mine' else 'theirs')
+            cb.take(path, 'ours' if choice == 'mine' else 'theirs')
             if _hu_problem(root / path):                # a side's lines can still leave broken humon
                 return False, [f'{name}: {path} does not read as humon after taking that side '
                                f'({_hu_problem(root / path)}) — nothing was pushed']
@@ -1320,103 +1259,49 @@ def _replay(ctx, ui, name, repo, upstream):
             else:
                 choice = 'stop'
             if choice == 'edit':
-                repo.git('add', '-A', paths=[path])
+                cb.mark(path)
         if choice not in ('mine', 'theirs', 'edit'):
             return False, []
     machine = _machine(ctx)
-    combined = repo.git('commit', '--quiet', '--no-edit', '-m',
-                        f'Combine {name} changes{f" from {machine}" if machine else ""} with the remote')
+    combined = cb.finish(f'Combine {name} changes{f" from {machine}" if machine else ""} with the remote')
     if not combined.ok:
         return False, [f'{name}: could not commit the combined result: {_err(combined)}']
-    lines = [f'{name}: {n}' for n in _driver_notes(notes)]
+    lines = [f'{name}: {n}' for n in _driver_notes(cb.notes)]
     if conflicted:
         lines.append(f'{name}: combined — {", ".join(map(_printable, conflicted))} settled as you chose.')
     return True, lines
 
 
-def _type_renames(repo, conflicted, upstream=None):
-    '''{`x~<side>`: x} for the files git renamed because the two sides gave `x` different types — a
-    file on one, a symlink or submodule on the other ("CONFLICT (distinct types)", `x` conflicted
-    too), or a folder ("file/directory": `x` is the other side's folder, merged cleanly). git keeps one
-    side under `x` and parks the other under `x~HEAD` / `x~<branch>` (a `/` in the branch spelled
-    `_`). Only THAT suffix counts, and only when the two sides' kinds really differ — a real `config~`
-    editor backup conflicting beside `config` is an ordinary file conflict (B17 / primary-09).'''
-    names = set(conflicted)
-    sides = {'HEAD'}
-    if upstream:
-        sides |= {upstream, upstream.replace('/', '_')}
-    out = {}
-    for p in conflicted:
-        x, _sep, suffix = p.rpartition('~')
-        if not x or suffix not in sides:
-            continue
-        folder = (repo.root / x).is_dir() and not (repo.root / x).is_symlink()
-        if not (x in names or folder):
-            continue
-        if not folder:
-            ents = repo.unmerged_entries([x, p])
-            kinds = {_kind(e) for side in ents.values() for k, e in side.items() if k in (2, 3) and e}
-            if len(kinds) < 2:                         # same kind on both sides: not a type change
-                continue
-        out[p] = x
-    return out
-
-
-_KINDS = {'120000': 'link', '160000': 'submodule', '040000': 'folder'}
-
-
-def _kind(entry):
-    return _KINDS.get(entry[0], 'file') if entry else None
-
-
-def _settle_type_change(ui, name, repo, path, twin, i, n):
+def _settle_type_change(ui, name, cb, path, twin, i, n):
     '''`path` has a different type on each side (git parked one under `twin`): ask which to keep, as
-    one question about `path`, and put that side's entry — its type included — back at `path`, with
-    `twin` gone. False = stop.'''
-    entries = repo.unmerged_entries([path, twin])
-    stage = lambda k: entries.get(path, {}).get(k) or entries.get(twin, {}).get(k)   # noqa: E731
-    base, mine, theirs = stage(1), stage(2), stage(3)
-    folder = path not in entries and (repo.root / path).is_dir()
-    if folder:                                         # one side's folder sits at `path`
-        mine, theirs = mine or ('040000', None), theirs or ('040000', None)
-    km, kt = _kind(mine), _kind(theirs)
-    if km is None or kt is None:                       # not the shape git leaves for distinct types
+    one question about `path`, and keep that side's — its type included — at `path`, with `twin` gone.
+    False = stop.'''
+    kinds = cb.type_kinds(path, twin)
+    if kinds is None:                                  # not the shape git leaves for distinct types
         return False
-    if _kind(base) == km:
+    kb, km, kt = kinds
+    if kb == km:
         what = f'this machine changed the {km}; your other machine made it a {kt}'
-    elif _kind(base) == kt:
+    elif kb == kt:
         what = f'this machine made it a {km}; your other machine changed the {kt}'
     else:
         what = f'this machine has a {km} there; your other machine has a {kt}'
     choice = ui.ask(question('type-change', name=name, path=path, detail=what, index=i, count=n))
-    keep = {'mine': mine, 'theirs': theirs}.get(choice)
-    if keep is None:
+    if choice not in ('mine', 'theirs'):
         return False
-    if folder and keep[0] == '040000':                 # keep the folder: drop the parked file
-        repo.git('rm', '--quiet', '-f', '--ignore-unmatch', paths=[twin])
-        return True
-    if folder:                                         # keep the file: the folder's tracked files go
-        repo.git('rm', '-r', '--quiet', '-f', '--ignore-unmatch', paths=[path])
-    repo.git('rm', '--quiet', '--cached', '-f', '--ignore-unmatch', paths=[path, twin])
-    for p in (twin, path):                             # only the two names git wrote — never a folder
-        f = repo.root / p
-        if f.is_symlink() or f.is_file():
-            f.unlink()
-    repo.git('update-index', '--add', '--cacheinfo', f'{keep[0]},{keep[1]},{path}')
-    repo.git('checkout-index', '--force', '--', path)
-    return True
+    return cb.keep_type(path, twin, choice)
 
 
-def _settle_hu(ui, name, repo, path, i, n):
+def _settle_hu(ui, name, cb, path, i, n):
     '''A conflicted `.hu` file, key by key: each key both machines changed differently is asked about
     (a `value` question, numbered key k of this file's conflicts — a k past 0 means earlier keys were
-    answered, which "show me the file" sets aside, the UI says). Returns 'done' (merged and staged),
+    answered, which "show me the file" sets aside, the UI says). Returns 'done' (merged and settled),
     'edit' / 'stop' (the answer for the whole file), or None (not a file this can merge: ask about
     the whole file).'''
     from . import humerge
     if not path.endswith('.hu'):
         return None
-    base, mine, theirs = (_stage_text(repo, path, k) for k in (1, 2, 3))
+    base, mine, theirs = (_stage_text(cb, path, k) for k in (1, 2, 3))
     if mine is None or theirs is None:
         return None
     try:
@@ -1443,8 +1328,7 @@ def _settle_hu(ui, name, repo, path, i, n):
     text = res.text
     if '\r\n' in mine:                                 # keep the file's own line ending (as the driver does)
         text = text.replace('\r\n', '\n').replace('\n', '\r\n')
-    (repo.root / path).write_bytes(text.encode('utf-8'))
-    repo.git('add', paths=[path])
+    cb.write(path, text.encode('utf-8'))
     return 'done'
 
 
@@ -1466,7 +1350,7 @@ def _set_aside(repo, paths):
 
 def _settle_aside(repo, name, aside, *, keep_theirs):
     '''After the combine: on success the other machine's tracked copy stays and yours is named; on a
-    stop / failure (HEAD restored, the path ignored again) yours goes back exactly where it was.'''
+    stop / failure (the checkout restored, the path ignored again) yours goes back exactly where it was.'''
     lines = []
     for rel, dst in aside.items():
         src = repo.root / rel
@@ -1490,69 +1374,25 @@ def _hu_problem(path):
         return str(e).split(': ', 1)[-1][:120]
 
 
-def _stash_top(repo):
-    r = repo.git('rev-parse', '-q', '--verify', 'refs/stash')
-    return r.stdout.strip() if r.ok else None
-
-
-def _unstash(repo, name, stashed):
-    '''Bring your set-aside edits back — the stash commit `_combine` made, by identity. If they don't
-    apply cleanly, the tree is reset to the committed result (no conflict markers left lying around)
-    and they stay safe in the stash.'''
-    if not stashed:
-        return []
-    if repo.git('stash', 'apply', '--quiet', stashed).ok:
-        listing = repo.git('stash', 'list', '--format=%H')
-        shas = listing.stdout.split() if listing.ok else []
-        if stashed in shas:                            # drop exactly that entry, wherever it sits
-            repo.git('stash', 'drop', '--quiet', f'stash@{{{shas.index(stashed)}}}')
-        return []
-    repo.git('reset', '--hard', '--quiet')
-    return [f'{name}: your uncommitted edits don\'t apply cleanly over the combined result, so they are '
-            f'kept in git\'s stash — `git -C {repo.root} stash pop` brings them back to settle.']
-
-
-def _stage_text(repo, path, n):
-    '''A stage as text, or None (absent — or binary / not UTF-8: then it's settled by side).'''
-    raw = repo.stage(n, path)
+def _stage_text(cb, path, n):
+    '''A side as text, or None (absent — or binary / not UTF-8: then it's settled by side).'''
+    raw = cb.stage(n, path)
     try:
         return None if raw is None else raw.decode('utf-8')
     except UnicodeDecodeError:
         return None
 
 
-def _what_changed(repo, path):
+def _what_changed(cb, path):
     '''What each side did to a conflicted file, in words.'''
-    mine, theirs = repo.stage(2, path), repo.stage(3, path)
+    mine, theirs = cb.stage(2, path), cb.stage(3, path)
     if mine is None:
         return 'this machine deleted it; your other machine changed it'
     if theirs is None:
         return 'this machine changed it; your other machine deleted it'
-    if repo.stage(1, path) is None:
+    if cb.stage(1, path) is None:
         return 'both machines created it, differently'
     return 'both machines changed the same lines'
-
-
-def _take(repo, path, side):
-    '''Settle `path` toward one side: changes that don't overlap come from both sides; where they
-    overlap, `side` wins. A side that deleted the file deletes it.'''
-    base, mine, theirs = (repo.stage(n, path) for n in (1, 2, 3))
-    keep = mine if side == 'ours' else theirs
-    if keep is None:
-        repo.git('rm', '--quiet', paths=[path])
-        return
-    if base is not None and mine is not None and theirs is not None:
-        tmp = _scratch(repo)
-        for n, data in (('base', base), ('mine', mine), ('theirs', theirs)):
-            (tmp / n).write_bytes(data)
-        merged = repo.git('merge-file', '-p', f'--{side}', str(tmp / 'mine'), str(tmp / 'base'),
-                          str(tmp / 'theirs'))
-        if merged.ok:                                  # with --ours/--theirs no conflict is left
-            (repo.root / path).write_bytes(merged.out)
-            repo.git('add', paths=[path])
-            return
-    repo.git('checkout', f'--{side}', paths=[path])
-    repo.git('add', paths=[path])
 
 
 def _has_markers(path):

@@ -558,10 +558,12 @@ def test_a_merge_that_fails_without_conflicts_says_why(tmp_path, monkeypatch):
         def unmerged(self):
             Repo.calls += 1
             return ['x.txt'] if Repo.calls == 1 else []
+    from configsys.vcs.git import GitCombine
     notes = tmp_path / 'notes'
     notes.write_text('')
-    monkeypatch.setattr(primarygit, '_merge_driver', lambda repo: ([], notes))
-    ok, lines = primarygit._replay(None, primarygit.PushUI(), 'prim', Repo(), 'origin/main')
+    cb = GitCombine.__new__(GitCombine)               # the git combine, with no merge driver set up
+    cb.repo, cb.upstream, cb.opts, cb.notes = Repo(), 'origin/main', [], notes
+    ok, lines = primarygit._replay(None, primarygit.PushUI(), 'prim', cb)
     assert not ok and 'refusing to merge' in lines[0] and '\x1b' not in lines[0]
 
 
@@ -573,13 +575,11 @@ def test_a_settled_hu_file_keeps_crlf_and_is_probed_before_asking(tmp_path, monk
     mine = base.replace('plain', 'ocean').replace('x: 1', 'x: 2')
     theirs = base.replace('plain', 'braille-bar').replace('x: 1', 'x: 1\r\n    y: 3')
     stages = {1: base, 2: mine, 3: theirs}
-    monkeypatch.setattr(primarygit, '_stage_text', lambda repo, path, n: stages[n])
+    monkeypatch.setattr(primarygit, '_stage_text', lambda cb, path, n: stages[n])
 
-    class Repo:
-        root = tmp_path
-
-        def git(self, *a, **k):
-            return primarygit.GitResult(0, b'', b'')
+    class Combine:                                    # settles by writing the file, as a backend does
+        def write(self, path, data):
+            (tmp_path / path).write_bytes(data)
 
     class UI(primarygit.PushUI):
         asked = []
@@ -588,7 +588,7 @@ def test_a_settled_hu_file_keeps_crlf_and_is_probed_before_asking(tmp_path, monk
             self.asked.append(q.kind)
             return 'mine'
     ui = UI()
-    assert primarygit._settle_hu(ui, 'prim', Repo(), 'p.hu', 0, 1) == 'done'
+    assert primarygit._settle_hu(ui, 'prim', Combine(), 'p.hu', 0, 1) == 'done'
     raw = (tmp_path / 'p.hu').read_bytes()
     assert b'\r\n' in raw and b'\n' not in raw.replace(b'\r\n', b'')
     assert b'ocean' in raw and b'y: 3' in raw and ui.asked == ['value']
@@ -600,4 +600,4 @@ def test_a_settled_hu_file_keeps_crlf_and_is_probed_before_asking(tmp_path, monk
         return real(b, m, t)
     monkeypatch.setattr(humerge, 'merge', answered_fails)
     ui.asked.clear()
-    assert primarygit._settle_hu(ui, 'prim', Repo(), 'p.hu', 0, 1) is None and ui.asked == []
+    assert primarygit._settle_hu(ui, 'prim', Combine(), 'p.hu', 0, 1) is None and ui.asked == []

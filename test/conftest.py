@@ -88,6 +88,9 @@ def _hermetic(request, monkeypatch, tmp_path_factory, _fake_sudo_dir):
     for name in list(os.environ):
         if name.startswith(('CONFIGSYS_', 'XDG_')) and name not in _TEST_CONTROLS:
             monkeypatch.delenv(name, raising=False)
+    from configsys import vcs
+    vcs.use_preference(None)                           # no earlier test's vcs-preference:
+    vcs.use_tool_dirs(None, None)
     home = tmp_path_factory.mktemp('home')
     monkeypatch.setenv('HOME', str(home))
     monkeypatch.setenv('GIT_CONFIG_GLOBAL', os.devnull)
