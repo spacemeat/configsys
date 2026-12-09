@@ -247,8 +247,13 @@ everywhere), find a tool off PATH (`System.executable`: Homebrew, `<app dir>/<co
 Perforce client. primarygit, review.py and plugins.py are BACKEND-NEUTRAL: the primary's flows
 are `Vcs` contract methods with opaque per-backend revisions, and `plugin push`'s combine is a
 `vcs.base.Combine` each backend implements (git rebase-then-merge, hg/jj/fossil a merge,
-svn/cvs/p4 `held.HeldCombine`); jj, fossil, cvs and p4 tests run in `test/run-vcs-in-podman.sh` (the
-host skips a missing tool);
+svn/cvs/p4 `held.HeldCombine`) — a caller never reaches past the base classes (`test_vcs_backends`
+fails when one does). The contract is FROZEN plugin ABI: `configsys/vcs/base.py`'s docstring lists
+it, `Vcs.REQUIRED` / `VcsSync.REQUIRED` are what `register_vcs` (re-exported by configsys.plugins;
+a code plugin's `VCS = [cls]` export) checks a plugin backend against (`vcs.contract_gaps`); a
+registered system joins every lookup after core's (`vcs.known`), never under a core name. A new core
+backend: the `/add-vcs` skill, enforced by `test/test_vcs_inventory.py`. jj, fossil, cvs and p4
+tests run in `test/run-vcs-in-podman.sh` (the host skips a missing tool);
 `.hu` files merge structurally (`humerge`: git's merge driver / hg's merge tool for that one
 command only, else settled from the three sides; `vcs.merge3` is the line merge without git); humon TEXT surgery is ONE module, `configsys/hutext.py`. Publishing (`plugin push` /
 Plugins `P`: one undoable combine, every question a `primarygit.Question`), the `primary-push`
@@ -256,7 +261,7 @@ modes, the ↑↓● state, `primary-verify: signed` (top config only) and `plug
 → docs/plugins.md §8 (behavior) and §8a (how it is built).
 
 **Trust (`trustgate.py`; docs/plugins.md §6).** Code plugins (a manifest `code:` module exporting
-`DRIVERS` / `SPLASHES`, plus `register_version_source` / `register_transport`) load only when
+`DRIVERS` / `SPLASHES` / `VCS`, plus `register_version_source` / `register_transport`) load only when
 trusted at their exact content hash (`configsys plugin trust`, `plugins.plugin_identity`,
 `plugin-trust.hu`; a `code:`/`data:` entry resolving outside the checkout never loads). **The trust
 gate:** an UNTRUSTED plugin layer may define anything, but `resolve._matching` makes its binding a
@@ -367,7 +372,7 @@ unpublished; the project runs clone-first.)
 - `/add-component` and `/update-component` (+ `tools/compaudit.py`, cached upstream probes) are the
   playbooks for adding and auditing components; `/add-driver` is the checklist for a new `via:`
   driver (the class contract, routing placement, the hard-coded driver sets, every doc that lists
-  drivers); `tools/namesweep.py` (+ `test/run-name-sweep-in-podman.sh`) checks native package names
+  drivers); `/add-vcs` the same for a version-control backend; `tools/namesweep.py` (+ `test/run-name-sweep-in-podman.sh`) checks native package names
   exist per distro in podman containers (brew has none — `namesweep.UNSWEPT`; `compaudit`'s
   `probe_brew` checks formulae against formulae.brew.sh).
 - `/add-os` (a new distro / derivative / environment: lineage, numbering, detection, its release
@@ -386,7 +391,8 @@ unpublished; the project runs clone-first.)
   `sudo` and `doas` first on PATH, `Runner.run` refusing to execute unless the runner is `--pretend`
   or the test is `@pytest.mark.real_runner`, and no network unless `@pytest.mark.network`. Shared doubles
   (`FakeRunner`, `git`, `primary_remote`) live in `test/fakes.py`. Inventory tests fail until a new
-  thing is wired in: `test_driver_inventory.py` (a driver), `test_pretend_sweep.py` `VERBS` /
+  thing is wired in: `test_driver_inventory.py` (a driver), `test_vcs_inventory.py` (a
+  version-control backend), `test_pretend_sweep.py` `VERBS` /
   `test_tui_pretend_sweep.py` (a write path), `test_primary_journal.py` `WRITES` (a primary
   writer), `test_abi_surface.py` (the frozen ABI), `test_reviewaudit.py` (a new module needs a
   `/review-code` area in `.claude/skills/review-code/areas.hu`), and `test_parity.py` — `configsys/parity.py`

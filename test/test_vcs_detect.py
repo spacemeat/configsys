@@ -1,4 +1,4 @@
-'''Which version-control system a repo uses (docs/todo/vcs-backends-plan.md phase 1, decisions 4, 5
+'''Which version-control system a repo uses (docs/done/vcs-backends-plan.md phase 1, decisions 4, 5
 and 11): read from the checkout, settled by `vcs-preference:` when it holds two, said by the source
 (`vcs:`, a scheme, a local path's checkout, a git-hosted address) before a first clone — and the
 plain refusals for a system no backend drives (every known one has a backend now, so these take

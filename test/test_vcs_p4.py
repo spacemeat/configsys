@@ -1,4 +1,4 @@
-'''A primary — and an ordinary plugin — kept in Perforce (docs/todo/vcs-backends-plan.md phase 3,
+'''A primary — and an ordinary plugin — kept in Perforce (docs/done/vcs-backends-plan.md phase 3,
 decision 6): a client per plugin per machine (`configsys-<plugin>-<machine>`, made by configsys and
 deleted with the plugin, refused while the machine has no name), configsys's edits HELD (vcs/held.py)
 and submitted in one numbered changelist by `plugin push` (combined with another workspace's submit

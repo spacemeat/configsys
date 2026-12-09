@@ -1,4 +1,4 @@
-'''A primary — and an ordinary plugin — kept in Jujutsu (docs/todo/vcs-backends-plan.md phase 2): its
+'''A primary — and an ordinary plugin — kept in Jujutsu (docs/done/vcs-backends-plan.md phase 2): its
 remote is an ordinary git repository (jj speaks git), cloned colocated with `jj git clone`, configsys's
 edits committed by the journal and the bookmark moved over them, published by `plugin push` (a merge
 commit with another machine's push — `.hu` files key by key, other files asked about), taken back by

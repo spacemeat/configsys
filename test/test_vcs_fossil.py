@@ -1,4 +1,4 @@
-'''A primary — and an ordinary plugin — kept in Fossil (docs/todo/vcs-backends-plan.md phase 2): cloned
+'''A primary — and an ordinary plugin — kept in Fossil (docs/done/vcs-backends-plan.md phase 2): cloned
 with the repository file inside the checkout and autosync off, configsys's edits committed by the
 journal (never sent until a push), published by `plugin push` (a `fossil merge` with another machine's
 push — `.hu` files key by key, other files asked about), taken back by `plugin undo` (a purge to the

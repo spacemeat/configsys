@@ -1,4 +1,4 @@
-'''A primary — and an ordinary plugin — kept in CVS (docs/todo/vcs-backends-plan.md phase 3, decision
+'''A primary — and an ordinary plugin — kept in CVS (docs/done/vcs-backends-plan.md phase 3, decision
 7's depth): checked out with `cvs checkout`, configsys's edits HELD (vcs/held.py) and sent by `plugin
 push` (combined with another machine's commit file by file, `.hu` key by key), a held change undone,
 and the refusals: no undo of what's pushed, no taking an update back. Real `cvs` on `:local:` roots in

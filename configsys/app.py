@@ -427,6 +427,7 @@ class Context:
             vcs.use_preference(self._config.vcs_preference())
             vcs.use_tool_dirs(self.paths.home, self.paths.dir_var('CONFIGSYS_APP_DIR'))
             vcs.use_machine(self._config.configured_machine())   # a Perforce client's name
+            self.ensure_plugin_code()                  # a plugin's version-control system (register_vcs)
         return self._config
 
     def invalidate(self):

@@ -1,8 +1,10 @@
-'''base.py — the version-control backend contract (docs/todo/vcs-backends-plan.md).
+'''base.py — the version-control backend contract (docs/plugins.md §8a; the plan's history:
+docs/done/vcs-backends-plan.md).
 
 Every version-control operation configsys performs goes through a backend: one class per system
-(`Git` today; hg, fossil, jj, svn, cvs and p4 to come). A backend has two halves, so a caller depends
-only on the half it needs:
+(git, Mercurial, Jujutsu, Fossil, Subversion, CVS and Perforce in core; a trusted code plugin adds
+another with `register_vcs`). A backend has two halves, so a caller depends only on the half it
+needs:
 
   * `Vcs` — the REPOSITORY half, bound to a checkout at `root`: what configsys reads and commits in
     the primary (status, branch, ahead/behind, commit exactly these paths, identity, what deleting the
@@ -21,7 +23,7 @@ can't verify signatures never passes `primary-verify: signed`).
 `SYSTEMS` describes every system configsys knows by sight — its tool, the catalog component that
 installs it, the entries that mark its checkouts, the URL schemes that name it — whether or not a
 backend drives it yet (`vcs.BACKENDS`). So an hg checkout reads as "Mercurial, which configsys can't
-drive yet", never as "not a checkout". Which system a repo uses (docs/todo/vcs-backends-plan.md,
+drive yet", never as "not a checkout". Which system a repo uses (docs/done/vcs-backends-plan.md,
 decisions 4–5):
 
   * an existing checkout — read from disk (`present`); two at once (jj colocated with `.git`) are
@@ -31,6 +33,35 @@ decisions 4–5):
     address (`github:`, `git@host:`, `….git`) goes to the first system in the preference that speaks
     git, else the first in the preference (`for_source`). Automatic choices only pick a system a
     backend drives; an explicit one that isn't driven yet is reported as such (`unsupported`).
+
+THE FROZEN PLUGIN SURFACE (docs/plugins.md §7b; pinned by test/test_abi_surface.py). A code plugin
+subclasses `Vcs` and `VcsSync` and registers the pair with `register_vcs` (configsys.plugins
+re-exports `Vcs`, `VcsSync`, `Combine` and `register_vcs`). Promised members, within ABI 1:
+
+  * `Vcs` class attributes: name, label, tool, component, markers, url_prefixes, speaks_git,
+    capabilities, sync_class; the capability names LOCAL_COMMITS, BRANCHES, SIGNATURES, MERGE_TOOL,
+    HISTORY, REVIEW_DIFF, UNDO_AFTER_PUSH. `Vcs.REQUIRED` lists the methods a backend must
+    implement (branch, head, has_ref, ahead_behind, dirty, ignored, incoming, in_progress,
+    push_url, unshared_work, has_identity, commit_paths, fetch, tracking, count_head, local_ids,
+    log_entries, log_lines, outgoing_files, added_files, show, resolve, merge_base, count_between,
+    diff, untracked, local_only_lines, switch_branch, detach, push, reset_keep, drop_head, revert,
+    combine, discard, abort_hint, identity_how, reset_hint, finish_by_hand); the optional ones with
+    a working default: available, holds, can, sync, remote_default_branch, staged, set_upstream,
+    recover_hint, prepare_write, head_signed, signatures, signature_hint, diff_of,
+    revert_by_merge.
+  * `VcsSync`: vcs_class; `VcsSync.REQUIRED` (clone, update, checkout, set_origin,
+    set_origin_hint, remote_tags, remote_branches, default_branch, follows_branch, sync_target,
+    fetch_rev); optional: refusal, forget, noninteractive_env, unsigned_commits (default: fail
+    closed — everything unsigned), push_url, set_push_url, ensure_branch, init_commit (a system
+    with LOCAL_COMMITS implements it: `plugin init`), here_rev, remote_refs_need_checkout,
+    default_branch_names; the build half — builds, go_builds, build_refusal, BUILD_METHODS
+    (sh_is_tree, sh_tree_clean, sh_build_acquire, sh_temp_checkout, required when `builds`),
+    go_ref, tree_moved.
+  * `Combine` (what `Vcs.combine` returns): set_aside, replay, type_renames, type_kinds,
+    keep_type, stage, take, write, mark, finish, restore, bring_back, cleanup.
+  * helpers a backend may call: Result, run, err, exe, keep_re, is_bytecode.
+
+Underscore members stay internal. A new promise about an existing member needs no ABI bump.
 '''
 
 import os
@@ -152,13 +183,21 @@ def use_preference(preference):
     _PREFERENCE[0] = list(preference) if preference else None
 
 
+_REGISTERED = []                                       # systems a plugin added (register_vcs), in order
+
+
+def known():
+    '''Every system configsys knows, in the default order: core's, then the registered ones.'''
+    return list(DEFAULT_PREFERENCE) + [n for n in _REGISTERED if n not in DEFAULT_PREFERENCE]
+
+
 def preference_order(preference=None):
     '''Every known system, `preference` (else the loaded config's) first (unknown names skipped),
     then the default order.'''
     if preference is None:
         preference = _PREFERENCE[0]
     seen = []
-    for n in list(preference or ()) + list(DEFAULT_PREFERENCE):
+    for n in list(preference or ()) + known():
         if n in SYSTEMS and n not in seen:
             seen.append(n)
     return seen
@@ -176,7 +215,7 @@ def driven(name):
 
 def present(root):
     '''The systems whose markers are in the checkout at `root`, in the default order.'''
-    return [n for n in DEFAULT_PREFERENCE if SYSTEMS[n].holds(root)]
+    return [n for n in known() if SYSTEMS[n].holds(root)]
 
 
 def detect(root, preference=None):
@@ -220,7 +259,7 @@ def for_source(source, declared=None, preference=None, local_path=None):
     'declared' | 'scheme' | 'checkout' | 'git-hosted' | 'preference'.'''
     if declared:
         return str(declared), 'declared'
-    for n in DEFAULT_PREFERENCE:
+    for n in known():
         if SYSTEMS[n].names(source):
             return n, 'scheme'
     if local_path is not None:
@@ -250,7 +289,7 @@ def upstream(url, declared=None):
     `vcs-preference:` never changes how an upstream is fetched (unlike a plugin source).'''
     url = str(url)
     name = str(declared) if declared else next(
-        (n for n in DEFAULT_PREFERENCE if SYSTEMS[n].names(url)), 'git')
+        (n for n in known() if SYSTEMS[n].names(url)), 'git')
     system = SYSTEMS.get(name)
     return name, (system.tool_url(url) if system else url)
 
@@ -392,8 +431,18 @@ class Vcs:
     tool = ''                 # the executable (`git`)
     component = ''            # the catalog component that installs it (`git`, `mercurial`)
     markers = ()              # entries in a checkout's root that say this system drives it
+    url_prefixes = ()         # URL prefixes its tool takes as they are (`svn://`) — a registered system's
+    speaks_git = False        # it clones and pushes a git remote (jj) — a registered system's
     capabilities = frozenset()
     sync_class = None         # this system's VcsSync
+
+    REQUIRED = ('branch', 'head', 'has_ref', 'ahead_behind', 'dirty', 'ignored', 'incoming',
+                'in_progress', 'push_url', 'unshared_work', 'has_identity', 'commit_paths', 'fetch',
+                'tracking', 'count_head', 'local_ids', 'log_entries', 'log_lines', 'outgoing_files',
+                'added_files', 'show', 'resolve', 'merge_base', 'count_between', 'diff', 'untracked',
+                'local_only_lines', 'switch_branch', 'detach', 'push', 'reset_keep', 'drop_head',
+                'revert', 'combine', 'discard', 'abort_hint', 'identity_how', 'reset_hint',
+                'finish_by_hand')
 
     def __init__(self, root):
         self.root = Path(root)
@@ -464,6 +513,11 @@ class Vcs:
 
     def has_identity(self):
         '''Can the tool name an author for a commit here?'''
+        raise NotImplementedError
+
+    def fetch(self, url, interactive):
+        '''Bring the remote's history in (refs only — the working files untouched), so `ahead_behind`
+        and `incoming` see it. `interactive`: the tool may ask for credentials. -> a Result.'''
         raise NotImplementedError
 
     def commit_paths(self, paths, subject, body, *, hooks=True, ident=()):
@@ -694,6 +748,13 @@ class VcsSync:
 
     vcs_class = None
 
+    REQUIRED = ('clone', 'update', 'checkout', 'set_origin', 'set_origin_hint', 'remote_tags',
+                'remote_branches', 'default_branch', 'follows_branch', 'sync_target', 'fetch_rev')
+
+    here_rev = '.'                     # how unsigned_commits names "what the checkout holds now"
+    remote_refs_need_checkout = True   # remote_tags / remote_branches read a synced copy (git: no)
+    default_branch_names = ('main', 'master', 'default')   # what `plugin update --latest` falls back to
+
     def __init__(self, root, runner):
         self.root, self.runner = Path(root), runner
 
@@ -783,6 +844,49 @@ class VcsSync:
         '''Does the checkout at `src` (a Path) track somewhere this system can't re-point to `url`
         in place? A tree configsys made is then cloned afresh.'''
         return False
+
+    def default_branch(self):
+        '''The branch a checkout with no `ref:` follows (`main`, `default`, `trunk`).'''
+        raise NotImplementedError
+
+    def follows_branch(self, ref):
+        '''Does a checkout at `ref` follow a moving line (a branch, or no ref), rather than sit still
+        (a tag, a commit)?'''
+        raise NotImplementedError
+
+    def sync_target(self, ref, follow_default):
+        '''The revision a sync of `ref` would move the checkout to (after `update`), or None.'''
+        raise NotImplementedError
+
+    def unsigned_commits(self, since, target):
+        '''The commits between `since` (`here_rev` = what the checkout holds now; None = a fresh
+        clone) and `target` that carry no good signature, one line each. Default: fail closed —
+        whatever would come in is unsigned.'''
+        label = self.vcs_class.label if self.vcs_class else 'these'
+        return [f'{target} ({label} commits carry no signature configsys can check)'] if target else []
+
+    def fetch_rev(self, url, ref, env=None, *, cache=False):
+        '''Fetch `ref` from `url` without moving the checkout, for a review. -> its revision, or None.'''
+        raise NotImplementedError
+
+    def push_url(self):
+        '''The URL a push goes to when it differs from the fetch URL, else ''.'''
+        return ''
+
+    def set_push_url(self, url):
+        '''Push to `url` from now on (fetching stays where it is). -> a result, or None (no such
+        notion here).'''
+        return None
+
+    def ensure_branch(self):
+        '''Put the checkout on a branch (a tag sync can leave it detached), so a commit there lands on
+        something pushable. -> the branch, or None when it can't.'''
+        return self.vcs_class(self.root).branch() or None
+
+    def init_commit(self, message):
+        '''`plugin init`: make a new repository at `root` with everything in it committed. -> the
+        commit's result. A system with LOCAL_COMMITS implements it; the rest are never asked.'''
+        return None
 
     def remote_tags(self, url, env=None):
         '''The remote's tag names, or None when it can't be read.'''

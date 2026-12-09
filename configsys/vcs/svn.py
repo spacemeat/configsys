@@ -325,6 +325,8 @@ class SvnSync(VcsSync):
     def _repo(self):
         return Svn(self.root)
 
+    default_branch_names = ('main', 'master', 'default', 'trunk')
+
     # -- upstream builds -------------------------------------------------------------------------
 
     builds = go_builds = True

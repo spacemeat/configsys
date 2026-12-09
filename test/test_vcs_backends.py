@@ -1,4 +1,4 @@
-'''The version-control backends (configsys/vcs/; docs/todo/vcs-backends-plan.md phase 0): every
+'''The version-control backends (configsys/vcs/; docs/done/vcs-backends-plan.md phase 0): every
 backend fills the whole `Vcs` / `VcsSync` contract, declares only known capabilities and is found by
 `detect`; and NO git command is spelled outside configsys/vcs/ — a new call site has to go through a
 backend, or the next system (hg, svn, …) silently misses it.'''
@@ -50,6 +50,40 @@ def test_every_backend_fills_the_contract(name):
 def test_the_contract_has_both_halves():
     assert {'branch', 'dirty', 'commit_paths', 'has_identity', 'unshared_work'} <= _abstract(base.Vcs)
     assert {'clone', 'update', 'checkout', 'remote_tags', 'remote_branches'} <= _abstract(base.VcsSync)
+
+
+def test_required_names_exactly_what_the_base_leaves_unimplemented():
+    # REQUIRED is what register_vcs checks a plugin's backend against, and what the frozen surface
+    # promises: it must be the base's NotImplementedError methods, no more, no fewer
+    assert set(base.Vcs.REQUIRED) == _abstract(base.Vcs)
+    assert set(base.VcsSync.REQUIRED) | set(base.VcsSync.BUILD_METHODS) == _abstract(base.VcsSync)
+
+
+@pytest.mark.parametrize('name', sorted(vcs.BACKENDS))
+def test_every_core_backend_passes_the_registration_check(name):
+    cls = vcs.BACKENDS[name]
+    assert vcs.contract_gaps(cls) == []
+    if cls.can(base.LOCAL_COMMITS):                        # `plugin init` makes one of these
+        assert cls.sync_class.init_commit is not base.VcsSync.init_commit, name
+
+
+def test_nothing_outside_the_package_calls_a_backend_method_the_base_does_not_declare():
+    # a plugin's backend implements only what the base declares: a caller reaching past it would
+    # break on a registered system (git's own extras — the review cache, configsys's revision,
+    # humerge's merge-file — are reached through Git / GitSync by name, never through a backend)
+    public = lambda c: {n for n, v in vars(c).items() if not n.startswith('_') and callable(v)}
+    repo_extra, sync_extra = set(), set()
+    for cls in vcs.BACKENDS.values():
+        for k in cls.__mro__[:cls.__mro__.index(base.Vcs)]:
+            repo_extra |= public(k) - set(dir(base.Vcs))
+        for k in cls.sync_class.__mro__[:cls.sync_class.__mro__.index(base.VcsSync)]:
+            sync_extra |= public(k) - set(dir(base.VcsSync))
+    git_only = {'describe', 'merge_file', 'short_head', 'init_bare', 'sh_shallow_clone'}
+    text = ''.join(p.read_text(encoding='utf-8') for p in PKG.rglob('*.py') if 'vcs' not in p.parts)
+    called = {n for n in repo_extra - git_only if re.search(r'\brepo\.' + n + r'\(', text)}
+    called |= {n for n in sync_extra - git_only
+               if re.search(r'(\bsync|_sync_half\([^)]*\))\.' + n + r'\(', text)}
+    assert called == set(), called
 
 
 def test_detect_reads_the_checkout(tmp_path):

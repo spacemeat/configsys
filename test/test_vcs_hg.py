@@ -1,4 +1,4 @@
-'''A primary — and an ordinary plugin — kept in Mercurial (docs/todo/vcs-backends-plan.md phase 2):
+'''A primary — and an ordinary plugin — kept in Mercurial (docs/done/vcs-backends-plan.md phase 2):
 synced with `hg clone` / `hg pull`, configsys's edits committed by the journal, published by `plugin
 push` (combined by a merge with another machine's push — `.hu` files key by key, other files asked
 about), taken back by `plugin undo`, listed by `plugin log`, compared by the review. Real `hg` in temp

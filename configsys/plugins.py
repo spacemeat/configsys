@@ -27,6 +27,7 @@ import humon
 from . import layers, primarygit, splashes, versions
 from . import vcs
 from .vcs import git as _gitvcs
+from .vcs import Combine, Vcs, VcsSync, register_vcs
 from .vcs.git import Git, GitSync
 from .driver import Driver
 from .drivers import register_driver
@@ -61,13 +62,16 @@ ABI_SUPPORTED = frozenset({1})
 # backend), `register_transport(scheme, fn)` (a new `source:` sync scheme), and `register_splash`
 # (a startup wait-screen animation — a plugin subclasses `Splash` and exports `SPLASHES = [cls]`,
 # see configsys/splashes.py) let a plugin extend version discovery, sync, and the splash too — all gated
-# the same way (only trusted plugin code ever calls them). Everything re-exported here is
+# the same way (only trusted plugin code ever calls them); `register_vcs` (a version-control system:
+# subclass `Vcs` + `VcsSync`, export `VCS = [cls]` — contract in configsys/vcs/base.py) likewise.
+# Everything re-exported here is
 # ABI-stable within a given ABI_VERSION; the underscore members of Driver are internal and may
 # change without a bump.
 __all__ = [
     'Driver', 'register_driver', 'register_version_source', 'register_transport', 'Result',
     'ResolvedComponent',
     'Splash', 'SplashFrame', 'register_splash',
+    'Vcs', 'VcsSync', 'Combine', 'register_vcs',
     'ABI_VERSION', 'ABI_SUPPORTED',
     'declared', 'source_url', 'dir_name', 'read_manifest', 'layer_files', 'status', 'sync',
     'set_declared', 'set_section', 'read_pins', 'set_pins',
@@ -399,7 +403,9 @@ def checksum_ok(plugins_dir, decl):
 # Names/suffixes excluded from the content hash: VCS metadata and Python bytecode caches (the
 # latter is written *by* importing the plugin, so hashing it would invalidate the plugin's own
 # trust on the next run).
-_HASH_SKIP_DIRS = {'__pycache__', *(m for s in vcs.SYSTEMS.values() for m in s.markers)}   # VCS metadata is no plugin content
+# VCS metadata is no plugin content. Core's systems only, fixed at import: a plugin-registered
+# system's markers would make a plugin's identity depend on load order (docs/plugins.md §7b).
+_HASH_SKIP_DIRS = {'__pycache__', *(m for s in vcs.SYSTEMS.values() for m in s.markers)}
 
 
 def plugin_identity(plugin_dir):
@@ -1537,7 +1543,8 @@ def load_code(plugins_dir, trust_file, decls, register, conflicts=None, *, prima
     `primary_trust`, the top config's mode, trusts it exactly as it trusts its data
     (primary_trusts) — and register its `DRIVERS` (through
     `register` — register_driver, injected to keep this testable and cycle-free) and `SPLASHES`
-    (register_splash); its import may also call register_version_source / register_transport.
+    (register_splash) and `VCS` (register_vcs); its import may also call register_version_source /
+    register_transport.
     Returns (loaded, skipped): loaded = [(dir_name, [driver / splash name, ...])]; skipped = [(dir_name, reason)] for a code plugin that
     ships code but was gated out (untrusted / changed / incompatible / broken). Never raises —
     a plugin that can't load is skipped, and its `via:` simply stays unknown (degrades).
@@ -1547,7 +1554,7 @@ def load_code(plugins_dir, trust_file, decls, register, conflicts=None, *, prima
     (a built-in version source wins; a splash is last-loaded-wins). These are observable only by running the code, so they can't be found
     declaratively — driver-name conflicts, which can, are left to declared_conflicts.'''
     loaded, skipped = [], []
-    src_owners, tr_owners, spl_owners = {}, {}, {}   # registered name/scheme -> [plugin keys]
+    src_owners, tr_owners, spl_owners, vcs_owners = {}, {}, {}, {}   # registered name/scheme -> [plugin keys]
     prim = primary_name(decls)
     for d in decls:
         key = dir_name(d['source'])
@@ -1577,12 +1584,16 @@ def load_code(plugins_dir, trust_file, decls, register, conflicts=None, *, prima
             module = _import_module(pdir, manifest)
             drivers = list(getattr(module, 'DRIVERS', None) or [])
             splash_classes = list(getattr(module, 'SPLASHES', None) or [])
-            if getattr(module, 'DRIVERS', None) is None and getattr(module, 'SPLASHES', None) is None:
-                raise AttributeError('module defines no DRIVERS or SPLASHES = [ ... ] export')
+            vcs_classes = list(getattr(module, 'VCS', None) or [])
+            if all(getattr(module, k, None) is None for k in ('DRIVERS', 'SPLASHES', 'VCS')):
+                raise AttributeError('module defines no DRIVERS, SPLASHES or VCS = [ ... ] export')
             for cls in drivers:
                 register(cls)
             for cls in splash_classes:
                 register_splash(cls)
+            for cls in vcs_classes:
+                register_vcs(cls)
+                vcs_owners.setdefault(cls.name, []).append(key)
             for n, fn in versions._SOURCES.items():      # names this plugin (re)registered
                 if before_src.get(n) is not fn:
                     src_owners.setdefault(n, []).append(key)
@@ -1592,7 +1603,7 @@ def load_code(plugins_dir, trust_file, decls, register, conflicts=None, *, prima
             for n, cls in splashes._SPLASHES.items():
                 if before_spl.get(n) is not cls:
                     spl_owners.setdefault(n, []).append(key)
-            loaded.append((key, [getattr(c, 'name', '?') for c in drivers + splash_classes]))
+            loaded.append((key, [getattr(c, 'name', '?') for c in drivers + splash_classes + vcs_classes]))
         except Exception as e:                           # noqa: BLE001 — a broken module is skipped
             skipped.append((key, f'code failed to load — {e}'))
     if conflicts is not None:
@@ -1603,6 +1614,9 @@ def load_code(plugins_dir, trust_file, decls, register, conflicts=None, *, prima
         _collect_reg_conflicts(conflicts, 'transport', tr_owners, frozenset(), '')
         _collect_reg_conflicts(conflicts, 'splash', spl_owners, _BUILTIN_SPLASH_NAMES,
                                'shadows a built-in splash (last loaded wins)')
+        # (a core system's name can't be registered — register_vcs refuses it — so only two plugins
+        # claiming one new system is a conflict; the last loaded drives it)
+        _collect_reg_conflicts(conflicts, 'version-control system', vcs_owners, frozenset(), '')
     return loaded, skipped
 
 
@@ -1710,10 +1724,7 @@ def ensure_branch(runner, dest):
     branch — `origin/HEAD` (usually `main`). Returns the branch name, or None if it can't reattach
     (e.g. no origin/HEAD; the caller should then warn). Best-effort; safe under --pretend. A system
     whose checkout is always on a branch (Mercurial) just names it.'''
-    sync = _sync_half(runner, dest)
-    if isinstance(sync, GitSync):
-        return sync.ensure_branch()
-    return sync.vcs_class(dest).branch() or None
+    return _sync_half(runner, dest).ensure_branch()
 
 
 def _local_source_path(source):
@@ -1857,7 +1868,7 @@ def _git_transport(runner, dest, source, ref, *, follow_default=False, verify=Fa
     system = system or source_vcs({'source': source}, dest)[0]
     sync = _sync_half(runner, dest, system)
     genv = sync.noninteractive_env()
-    here = 'HEAD' if system == 'git' else '.'
+    here = sync.here_rev
     if dest.exists():
         sync.update(env=genv)                         # non-fatal (offline -> checkout from local refs)
         _set_push_remote(runner, dest, source, only_if_unset=True)   # keep ssh push url, don't clobber a manual one
@@ -1896,13 +1907,14 @@ def latest_ref(runner, source, dest=None):
     fails fast instead of prompting.'''
     system = source_vcs({'source': source}, dest)[0]
     url = _tool_url(system, source)
-    sync = _sync_half(runner, dest if dest is not None and system != 'git' else Path('.'), system)
+    cls = vcs.BACKENDS.get(system, Git).sync_class
+    sync = cls(dest if dest is not None and cls.remote_refs_need_checkout else Path('.'), runner)
     genv = sync.noninteractive_env()
     vers = [ref for ref in (sync.remote_tags(url, env=genv) or ()) if _SEMVER_TAG.match(ref)]
     if vers:
         return max(vers, key=_version_key), 'tag'
     names = sync.remote_branches(url, env=genv) or set()
-    for branch in ('main', 'master', 'default') + (('trunk',) if system == 'svn' else ()):
+    for branch in sync.default_branch_names:
         if branch in names:
             return branch, 'branch'
     return None, None

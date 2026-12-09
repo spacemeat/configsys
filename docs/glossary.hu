@@ -385,6 +385,11 @@
             def: "Making a declared plugin your primary plugin (TUI Plugins `b`); unbless clears it."
             see: [ primary-plugin ]
         }
+        vcs: {
+            short: "version-control system"
+            def: "The system a plugin's repository is kept in — git, Jujutsu, Mercurial, Fossil, Subversion, CVS or Perforce (or one a trusted code plugin adds). configsys reads it from the synced copy, else from the source (or its `vcs:`), with the `vcs-preference` setting settling ties; the same holds for the repository a source build fetches."
+            see: [ plugin  primary-plugin  held-change ]
+        }
         held-change: {
             def: "An edit configsys made to a primary kept in Subversion, CVS or Perforce — systems where committing publishes — recorded on this machine (the files, what they were before and after, the message) instead of committed, until `plugin push` sends every held change in one commit."
             see: [ primary-plugin ]

@@ -138,7 +138,8 @@ other value is likewise refused, warned about, and read as the default.
   two (a jj repository with a `.git` beside it), and which one clones a plugin source that names
   none, and which one `plugin init` makes your new plugin's repository in (the first that keeps
   commits locally — Subversion, CVS and Perforce need a server first). A list needn't name every
-  system, and the rest follow in the default order.
+  system, and the rest follow in the default order. A system a trusted code plugin adds
+  (docs/plugins.md §7b) ranks after these unless your list names it.
 - **`disabled-drivers`** (list of via names, machine; default none): turns install methods off on
   this machine. Their bindings stop matching, like a false `when:`, so a `suggests:` that needs one
   is skipped and a `requires:` that needs one is an error. Naming this OS's package manager (`apt`,
@@ -365,7 +366,7 @@ plugins: [
 - **`ref:`** is a tag, commit or branch. A tag or commit checks out exactly that; a branch follows
   the remote tip; no `ref:` follows the default branch.
 - **`vcs:`** (optional) names the source's version-control system: `git`, `jj`, `hg`, `fossil`,
-  `svn`, `p4` or `cvs`. Usually you don't need it. An existing checkout says what it is, and so does
+  `svn`, `p4` or `cvs` (or one a trusted code plugin adds). Usually you don't need it. An existing checkout says what it is, and so does
   a source written as `<system>+<url>` (`hg+https://example.org/repo`) or in a system's own scheme
   (`svn://…`, `svn+ssh://…`, `:pserver:…`). A `github:` / `gitlab:` / `git@…` / `….git` source is git
   (or jj, if you prefer it). Any other source goes to the first system in `vcs-preference`.

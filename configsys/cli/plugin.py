@@ -8,7 +8,7 @@ import argparse
 import os
 import sys
 from pathlib import Path
-from .. import primarygit
+from .. import primarygit, vcs
 from ..drivers import get_driver
 from .common import ask
 from .where import picks_snapshot, print_sync_delta
@@ -261,6 +261,9 @@ def cmd_plugin_set_source(ctx, args, decls):
         return 1
     new_source = plugins.abs_local_source(args.source)   # a local path -> absolute (stable decl)
     new_vcs = getattr(args, 'vcs', None)
+    if new_vcs and new_vcs not in vcs.SYSTEMS:
+        print(f'configsys: {vcs.unsupported(new_vcs)}')
+        return 1
     if _crosses_vcs(ctx, args.name, match[0], new_source, new_vcs):
         return _set_source_across_vcs(ctx, match[0], new_source, new_vcs)
     if ctx.runner.pretend:

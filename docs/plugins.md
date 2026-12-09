@@ -161,6 +161,23 @@ The tool needn't be a configsys component: configsys uses the one on your PATH, 
 installed where PATH doesn't reach (Homebrew's prefix, a release tarball under your app dir); a
 missing tool is named with the component that installs it (`configsys install mercurial`).
 
+What each system backs — for a plugin, for your primary (§8), and for an upstream build (a
+`via: source` or `go-install` binding's repository, docs/config-format.md):
+
+| system (`vcs:`) | tool (component) | your edits | `.hu` merge on push | `primary-verify: signed` | undo after push | builds from it |
+|---|---|---|---|---|---|---|
+| git (`git`) | `git` (git) | local commits | git's merge driver | yes | a reverting commit | source, go-install |
+| Jujutsu (`jj`) | `jj` (jujutsu) | local commits | settled from the three sides | refused | a reverting commit | no — build from its git remote |
+| Mercurial (`hg`) | `hg` (mercurial) | local commits | hg's merge tool | refused | a reverting commit | source, go-install |
+| Fossil (`fossil`) | `fossil` (fossil) | local commits | settled from the three sides | refused | a reverting commit | source, go-install |
+| Subversion (`svn`) | `svn` (subversion) | held until you push | settled in Python | refused | a reverting held change | source, go-install |
+| Perforce (`p4`) | `p4` (perforce) | held until you push | settled in Python | refused | a reverting held change | no |
+| CVS (`cvs`) | `cvs` (cvs) | held until you push | settled in Python | refused | no (CVS keeps no history to read) | source |
+
+"Refused" fails closed: configsys can't check those systems' signatures, so a primary kept in one
+never passes `primary-verify: signed`. "Held" changes wait in `<state>/vcs-held/<plugin>/` and go
+out in one server commit on `plugin push` (§8). A trusted code plugin can add another system (§7b).
+
 **Refs.** `ref:` is a tag, commit, or branch. A tag or commit checks out exactly that; a branch
 fast-forwards to the remote's tip on each sync; no `ref:` follows the remote's default branch. In
 Subversion a ref names a tag or branch beside the source's `trunk` (`…/tags/v1`, `…/branches/x`) or a
@@ -385,6 +402,7 @@ Everything a code plugin may use is re-exported from one module:
 from configsys.plugins import (Driver, Result, ResolvedComponent, register_driver,
                                register_version_source, register_transport,
                                Splash, SplashFrame, register_splash,
+                               Vcs, VcsSync, Combine, register_vcs,
                                ABI_VERSION, ABI_SUPPORTED)
 ```
 
@@ -634,6 +652,22 @@ All registered the same way — only trusted plugin code ever runs them.
   built-in bar). A plugin's own name also works when it provides exactly one splash (`splash:
   configsys-splash-blocks` is the same as `splash: blocks`). The **configsys-splash-ocean** plugin
   is a reference to copy.
+- **Version-control systems** — a system beyond the seven in core (Breezy/bzr, Pijul, darcs).
+  Subclass `Vcs` (the repository half: `name` — the `vcs:` value — `label`, `tool`, `component`,
+  `markers`, `capabilities`, and `url_prefixes` / `speaks_git` when its URLs say it) and `VcsSync`
+  (the sync half, `vcs_class` = your `Vcs`), link them with `sync_class`, and export `VCS = [...]`
+  (or call `register_vcs(cls)` at import). `register_vcs` refuses a class that leaves any method of
+  `Vcs.REQUIRED` / `VcsSync.REQUIRED` unimplemented (and `VcsSync.BUILD_METHODS` when it sets
+  `builds = True`), names an unknown capability, or takes a core system's name. Once registered,
+  its name is a `vcs:` value and a `vcs-preference` entry (ranked after core's unless your list
+  names it), `<name>+<url>` sources and its markers are recognized, and its checkouts sync, commit,
+  push, combine and undo through it like any core system's. The promised members are listed in the
+  docstring of `configsys/vcs/base.py` and pinned by `test/test_abi_surface.py`; `vcs/git.py`,
+  `vcs/hg.py` (local commits) and `vcs/svn.py` (held changes) are references to copy, and the
+  `/add-vcs` skill (`.claude/skills/add-vcs/SKILL.md`) is the checklist. Two limits: the plugin
+  that registers a system is itself synced by a core one, and a checkout of a plugin system hashes
+  its metadata as content (only core systems' markers are left out of a plugin's identity), so code
+  synced through one needs re-trust after each sync.
 
 The fictional ExamplOS plugin in [`examples/examplos/`](../examples/examplos/) is a complete,
 copyable code plugin: an OS block, a `toybox` driver, a `via: toybox` component and a
@@ -976,8 +1010,8 @@ Plugins screen, `a` with a local path does the same.
 
 ## 10. Not supported yet
 
-- **Version-control systems beyond the seven configsys drives** (Breezy/bzr, Pijul, darcs): a later
-  plugin-registered backend (docs/todo/vcs-backends-plan.md).
+- **Version-control systems beyond the seven in core** ship as code plugins (`register_vcs`, §7b);
+  none is published yet.
 - **Signature verification** of plugins other than your primary (your primary has
   `primary-verify: signed`, §8). For any other plugin, the `sha256:` content pin is the practical
   form for now.

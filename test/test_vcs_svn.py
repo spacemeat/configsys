@@ -1,4 +1,4 @@
-'''A primary — and an ordinary plugin — kept in Subversion (docs/todo/vcs-backends-plan.md phase 3):
+'''A primary — and an ordinary plugin — kept in Subversion (docs/done/vcs-backends-plan.md phase 3):
 checked out with `svn checkout`, configsys's edits HELD (vcs/held.py — a commit would publish) and
 sent in one commit by `plugin push` (combined with another machine's commit file by file, `.hu` key
 by key), taken back by `plugin undo`, listed by `plugin log`, compared by the review. Real `svn` and

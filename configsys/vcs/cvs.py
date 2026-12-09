@@ -2,7 +2,7 @@
 
 A CVS commit goes straight to the server, so configsys's edits are HELD (vcs/held.py) and sent in one
 `cvs commit` by `plugin push`. CVS keeps no repository-wide revisions and no local copy of the files
-as checked out, so (docs/todo/vcs-backends-plan.md decision 7) this backend does sync and held
+as checked out, so (docs/done/vcs-backends-plan.md decision 7) this backend does sync and held
 changes: checkout / update, holding, combining and pushing, undo before a push. There is no log of
 the server's history (`plugin log` lists the held changes) and a change already pushed can't be
 undone by configsys.

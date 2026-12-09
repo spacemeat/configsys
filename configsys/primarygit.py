@@ -18,7 +18,7 @@ Commit bodies name the configsys machine (`machine:`), never the hostname. The b
 best-effort: whatever goes wrong in it is a note, never a crash of the command.
 
 Every version-control call goes through the backend of the system the primary's checkout uses
-(`vcs.backend_for`: git, Mercurial, …; docs/todo/vcs-backends-plan.md): argv lists, never a shell;
+(`vcs.backend_for`: git, Mercurial, …; docs/done/vcs-backends-plan.md): argv lists, never a shell;
 literal paths; and an env scrubbed of whatever could point the tool at another repository (git's
 `GIT_DIR` from a vcsh / yadm session; docs/done/primary-safety-plan.md). This module holds what is
 the same for every system — the journal, the questions, the words — and asks the backend for the

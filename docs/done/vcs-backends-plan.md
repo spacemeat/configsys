@@ -1,6 +1,11 @@
 # VCS backends — git behind a `Vcs` class, plus hg, fossil, jj, svn, cvs and p4
 
-> **Status: IN PROGRESS** — decisions locked 2026-12-08; phases 0 (git behind `configsys/vcs/`), 1 (detection, `vcs-preference:`, `vcs:`, jujutsu), 2 (hg, jj, fossil — primary + plugin sync), 3 (held changes; svn, cvs, p4) and 4 (upstream builds) done 2026-12-08/09; phases 5–6 not started.
+> **Status: DONE** — finished 2026-12-09. Decisions locked 2026-12-08; phases 0 (git behind
+> `configsys/vcs/`), 1 (detection, `vcs-preference:`, `vcs:`, jujutsu), 2 (hg, jj, fossil — primary +
+> plugin sync), 3 (held changes; svn, cvs, p4), 4 (upstream builds), 5 (ABI freeze) and 6 (docs)
+> all shipped. Lives on in: docs/plugins.md (§4 the systems table, §7b `register_vcs`, §8 a primary
+> per system, §8a how it is built), docs/config-format.md (`vcs-preference`, `vcs:`),
+> docs/routing-model.md §3 (a build binding's `vcs:`), and the `/add-vcs` skill.
 
 ## Goal
 
@@ -276,10 +281,32 @@ and plugins don't break.
    refusals, the go checkout per system, the lint).
 5. **ABI freeze:** `register_vcs`, the `Vcs` docstring's frozen list, `test_abi_surface`,
    docs/plugins.md §7a, `/add-driver`-style checklist for a new backend (and an inventory test like
-   `test_driver_inventory`).
+   `test_driver_inventory`). *As built (2026-12-09):* the freeze first COMPLETED the base contract —
+   callers had been reaching past it (`repo.fetch`, `sync.default_branch` / `follows_branch` /
+   `sync_target` / `unsigned_commits` / `fetch_rev` / `push_url` / `set_push_url` / `init_commit` /
+   `ensure_branch`, an `isinstance(sync, GitSync)` in `plugins.ensure_branch`, `system == 'git'`
+   branches in `_git_transport` / `latest_ref`), now base declarations (abstract, or a default:
+   `unsigned_commits` fails closed, `ensure_branch` reads the branch, `here_rev` /
+   `remote_refs_need_checkout` / `default_branch_names` as class data), and
+   `test_vcs_backends` fails when non-vcs code calls a backend method the base doesn't declare.
+   `Vcs.REQUIRED` / `VcsSync.REQUIRED` (pinned equal to the base's NotImplementedError set) are what
+   `register_vcs(cls)` checks (`vcs.contract_gaps`) — ONE argument, not decision 9's `(name, cls)`:
+   the class carries its name, like `register_driver`. It also refuses a core name, a malformed
+   name, empty markers, unknown capabilities and an unlinked sync class; a registered system joins
+   every lookup after core's (`vcs.known` — `preference_order`, `present`, `for_source`, `upstream`).
+   A code plugin exports `VCS = [cls]` (`plugins.load_code`, two plugins claiming one name = a
+   conflict); `Context.config` loads trusted plugin code so a plugin system is known to every
+   command; `--vcs` is validated against `vcs.SYSTEMS` after that, not by argparse `choices`.
+   configsys.plugins re-exports `Vcs`, `VcsSync`, `Combine`, `register_vcs`; the frozen list is
+   `configsys/vcs/base.py`'s docstring, pinned by `test_abi_surface.py`; docs are plugins.md §7b
+   (§7a is the Driver surface). No ABI bump (one user, unreleased). `/add-vcs` skill +
+   `test/test_vcs_inventory.py` (catalog component, scenario file, podman list, build scenarios,
+   docs table, CLAUDE.md). Limit: a plugin system's markers are not skipped by the content hash
+   (that set is fixed at import, so identity can't depend on load order).
 6. **Docs:** docs/plugins.md (sources, primary per VCS, capability table), config-format.md
    (`vcs-preference:`, `vcs:`), routing-model (source `vcs:`), README, CLAUDE.md, glossary (VCS,
-   held change).
+   held change). *As built:* the systems table in plugins.md §4, the `vcs` glossary term, README's
+   "Version control" paragraph under Plugins.
 
 ## Testing
 

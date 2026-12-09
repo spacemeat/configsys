@@ -1,4 +1,4 @@
-'''Upstream builds from every version-control system that builds (docs/todo/vcs-backends-plan.md
+'''Upstream builds from every version-control system that builds (docs/done/vcs-backends-plan.md
 phase 4): a source binding's `repo:` (and a go-install checkout's) is fetched by its system's
 backend — `vcs:`, else the URL's scheme, else git — through the same ownership rules git always had:
 a tree configsys made is PRISTINE at the ref on every build (edits refused unless --force, ignored

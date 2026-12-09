@@ -125,6 +125,14 @@ per OS puts `parts:` on `when:`-gated `via: parts` bindings instead.
   (absent = valid everywhere), and carries driver fields. Common fields: `name:` (package name, a
   per-driver map for `native`), `packages:` (a native multi-package set), `installed-name:` (below),
   `version:` (a version source), `asset:` / `cpu-names:` (§7), `scope:`, `installDir:`.
+- A build binding's upstream (`via: source` `repo:`, `via: go-install` with `checkout: true`) is
+  fetched by its version-control system: the binding's `vcs:` (`git`, `hg`, `fossil`, `svn`, `cvs`),
+  else the URL's own scheme (`hg+https://…`, `svn://…`, `:pserver:…`), else git (`vcs.upstream`). The
+  driver splices that system's shell fragments (`VcsSync.sh_build_acquire` / `sh_tree_clean` /
+  `sh_temp_checkout`) into its script. `vcs:` is a binding DETAIL, not routing: it never makes a
+  binding more or less specific or valid. The system's tool is an ordinary `requires:` the author
+  states (`requires: mercurial`); `check` lints a missing one (`vcs-requires`) and a system that
+  can't build (`vcs-build`: jj and Perforce — `routecheck.build_upstream_issues`).
 - Binding-level `requires:`/`suggests:` are edges taken only when that binding wins. A binding-level
   `provides:` contributes **no** capability names to resolution (providers are indexed from the
   component's `provides:` only); its versions feed the version-floor sweep/advisory (§11).

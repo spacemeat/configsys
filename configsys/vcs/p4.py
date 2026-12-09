@@ -5,7 +5,7 @@ by `plugin push` in one numbered changelist: the held files are opened into it (
 the recorded paths only — never the whole workspace) and submitted. A push reads `p4 changes` for
 the server's tip; a revision is `@<change>`; the base is the newest change the workspace has synced.
 
-A plugin's workspace is a CLIENT configsys makes per plugin per machine (docs/todo/vcs-backends-plan.md
+A plugin's workspace is a CLIENT configsys makes per plugin per machine (docs/done/vcs-backends-plan.md
 decision 6): `configsys-<plugin>-<machine>`, rooted at the plugin dir, viewing the source's depot
 path, with `Host:` set so Perforce refuses it on another box and `Options: allwrite` so configsys's
 writers find the files writable. So it needs this machine's name (`machine:` set — two boxes left at

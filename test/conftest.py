@@ -92,6 +92,7 @@ def _hermetic(request, monkeypatch, tmp_path_factory, _fake_sudo_dir):
     vcs.use_preference(None)                           # no earlier test's vcs-preference:
     vcs.use_tool_dirs(None, None)
     vcs.use_machine(None)
+    vcs._forget_registered()                        # a plugin's register_vcs
     home = tmp_path_factory.mktemp('home')
     monkeypatch.setenv('HOME', str(home))
     monkeypatch.setenv('GIT_CONFIG_GLOBAL', os.devnull)

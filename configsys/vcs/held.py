@@ -1,6 +1,6 @@
 '''held.py — held changes, for the systems where a commit IS a publish (svn, cvs, p4).
 
-docs/todo/vcs-backends-plan.md decisions 2 and 10. On git a configsys edit is a local commit that a
+docs/done/vcs-backends-plan.md decisions 2 and 10. On git a configsys edit is a local commit that a
 `plugin push` publishes later. Subversion, CVS and Perforce have no local commits: committing sends
 it to the server at once. So there configsys HOLDS the change instead — the paths an action wrote,
 their content before and after, and the action's message — in `<state>/vcs-held/<plugin>/`, and a

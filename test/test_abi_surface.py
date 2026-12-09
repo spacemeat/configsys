@@ -204,3 +204,40 @@ def test_as_root_names_the_runners_escalator():
     assert isinstance(api.Driver.__dict__['as_root'], property)
     for esc, word in ((Sudo(), 'sudo'), (Doas(), 'doas'), (AlreadyRoot(), '')):
         assert Bare(Runner(pretend=True, escalator=esc)).as_root == word
+
+
+# -- the version-control backend surface (configsys/vcs/base.py's docstring; register_vcs) ----------
+
+FROZEN_VCS = ('name', 'label', 'tool', 'component', 'markers', 'url_prefixes', 'speaks_git',
+              'capabilities', 'sync_class', 'REQUIRED', 'available', 'holds', 'can', 'sync',
+              'remote_default_branch', 'staged', 'set_upstream', 'recover_hint', 'prepare_write',
+              'head_signed', 'signatures', 'signature_hint', 'diff_of', 'revert_by_merge')
+FROZEN_VCS_SYNC = ('vcs_class', 'REQUIRED', 'refusal', 'forget', 'noninteractive_env',
+                   'unsigned_commits', 'push_url', 'set_push_url', 'ensure_branch', 'init_commit',
+                   'here_rev', 'remote_refs_need_checkout', 'default_branch_names', 'builds',
+                   'go_builds', 'build_refusal', 'BUILD_METHODS', 'go_ref', 'tree_moved')
+FROZEN_COMBINE = ('set_aside', 'replay', 'type_renames', 'type_kinds', 'keep_type', 'stage', 'take',
+                  'write', 'mark', 'finish', 'restore', 'bring_back', 'cleanup')
+FROZEN_VCS_HELPERS = ('Result', 'run', 'err', 'exe', 'keep_re', 'is_bytecode', 'LOCAL_COMMITS',
+                      'BRANCHES', 'SIGNATURES', 'MERGE_TOOL', 'HISTORY', 'REVIEW_DIFF', 'UNDO_AFTER_PUSH')
+
+
+def test_the_vcs_surface_is_on_the_one_line_import():
+    from configsys.plugins import Combine, Vcs, VcsSync, register_vcs
+    assert callable(register_vcs) and isinstance(Vcs, type) and isinstance(VcsSync, type)
+    assert isinstance(Combine, type)
+    for name in ('Vcs', 'VcsSync', 'Combine', 'register_vcs'):
+        assert name in api.__all__
+
+
+def test_every_frozen_vcs_member_exists_and_the_docstring_names_it():
+    from configsys.vcs import base
+    doc = base.__doc__
+    for cls, names in ((api.Vcs, FROZEN_VCS + api.Vcs.REQUIRED),
+                       (api.VcsSync, FROZEN_VCS_SYNC + api.VcsSync.REQUIRED + api.VcsSync.BUILD_METHODS),
+                       (api.Combine, FROZEN_COMBINE)):
+        for name in names:
+            assert hasattr(cls, name), f'{cls.__name__}.{name}'
+            assert name in doc, f'{cls.__name__}.{name} is not in the frozen list'
+    for name in FROZEN_VCS_HELPERS:
+        assert hasattr(base, name) and name in doc, name

@@ -935,6 +935,9 @@ class GitSync(VcsSync):
 
     # -- shell fragments for the upstream-build drivers ---------------------------------
 
+    here_rev = 'HEAD'
+    remote_refs_need_checkout = False          # `ls-remote` reads a remote without a checkout
+
     builds = go_builds = True
 
     @staticmethod

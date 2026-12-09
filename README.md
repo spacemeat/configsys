@@ -312,7 +312,7 @@ Your machine's own file — your **[top config](#glossary)** — always wins:
 ### Your config, as a plugin
 
 To make your config portable, keep it in a **primary plugin**: an ordinary data-only plugin (a
-git repo) that travels to every machine and may also carry your uniform machine settings. It
+repository — git, or any system configsys drives, below) that travels to every machine and may also carry your uniform machine settings. It
 holds a `plugin.hu` manifest (its `name:`, `requires-abi:`, an optional `data:` list of its `.hu`
 files, and any `plugins:` it brings along), one or more `.hu` files with your `components:`,
 picks and settings, and your captured dotfiles and glue. Because it's yours, its commands, glue,
@@ -782,9 +782,9 @@ package it into a portable personal plugin.
 
 ## Plugins
 
-Plugins are git repos — on GitHub, GitLab, any git URL, or a local checkout — that add components,
-OS blocks, profiles, drivers, dotfiles, shell glue or startup splashes to the layer stack. Declare
-them in your config and sync:
+Plugins are repositories — on GitHub, GitLab, any git URL, or a local checkout — that add
+components, OS blocks, profiles, drivers, dotfiles, shell glue or startup splashes to the layer
+stack. Declare them in your config and sync:
 
 ```console
 $ ./configsys.sh plugin add "github:spacemeat/configsys-proxmox" --ref v0.1.2
@@ -810,8 +810,20 @@ clone (e.g. local path → `github:you/name`); `plugin push` publishes it to its
 what your other machines pushed, and `plugin log` / `plugin undo` show and take back the changes
 configsys committed to it ([more](#your-config-as-a-plugin)); `plugin unbless` clears the designation.
 
+**Version control.** A plugin (your primary too) may live in git, Jujutsu, Mercurial, Fossil,
+Subversion, CVS or Perforce. configsys reads the system from the synced copy, or from the source
+before the first sync: `hg+https://…`, `svn://…`, `:pserver:…`, `p4:<server>//depot/…`, a
+`github:`/`gitlab:`/`….git` address (git), or `plugin add --vcs <system>` for a plain URL that
+doesn't say. The `vcs-preference` setting (default `[ git jj hg fossil svn p4 cvs ]`) settles the
+rest — a jj repository with a `.git` beside it, a URL that names no system, the system `plugin init`
+starts your primary in. Subversion, CVS and Perforce publish on commit, so configsys *holds* its
+changes to a primary kept there until you `plugin push`. What each system backs (signature checks,
+`.hu`-aware merges, undo, builds from source) is tabled in
+[docs/plugins.md](docs/plugins.md#4-adding-syncing-and-updating-plugins).
+
 A plugin can also ship **code** — Python that adds a driver (a new install method, such as a
-package manager or a from-source build), a version source, a sync transport, or a startup splash.
+package manager or a from-source build), a version source, a sync transport, a version-control
+system, or a startup splash.
 Code runs with your privileges, so it stays inert until you approve the plugin's exact contents.
 The same holds for a plugin's *data*. Until you trust a plugin, the only install methods it can
 offer are packages by name from sources your system already trusts — your distro's repositories,
@@ -1038,6 +1050,7 @@ edit that file, not this section -->
 - **uninstall-queue** (`uninstall:`) — Removals you've staged on this machine (Profiles `x`, `configsys uninstall add`; the TUI's `!uninstall` view); kept machine-local until you run them. *See also:* **orphan**, **picks**.
 - **unit** (unit key `driver\comp`) — One concrete install the drivers act on — a component bound to a driver (`apt\ripgrep`, `flatpak\gimp`). Two requests resolving to the same unit install it once. *See also:* **resolution**, **component**.
 - **user-glue** (`configsys glue add`) — Your own shell startup snippets, not tied to any component, kept in a `user.d` folder and loaded after component glue (so yours win); a `99-user` snippet is scaffolded for you. *See also:* **glue**, **conf.d**, **band**.
+- **vcs** (version-control system) — The system a plugin's repository is kept in — git, Jujutsu, Mercurial, Fossil, Subversion, CVS or Perforce (or one a trusted code plugin adds). configsys reads it from the synced copy, else from the source (or its `vcs:`), with the `vcs-preference` setting settling ties; the same holds for the repository a source build fetches. *See also:* **plugin**, **primary-plugin**, **held-change**.
 - **version-floor** — A minimum version a component needs from a capability (`requires: { python3: ">=3.11" }`). It is hard where the providers carry their own versions; for a tool whose version depends on how it is installed (`go`), configsys warns instead, and the opt-in `auto-tighten:` setting picks a method that meets it. *See also:* **capability**.
 - **via** (`via:`) — The install mechanism a binding uses — names a driver (`apt`, `flatpak`, `tarball`, `cargo`, …), or `native` (this OS's package manager) or `parts` (an aggregate). *See also:* **driver**, **native**.
 - **view-mode** — The Components screen's filter, cycled with `M`: to-do (what needs action — the default), tracked (every pick), installed+tracked (also installed components you haven't picked). *See also:* **picks**, **track**.

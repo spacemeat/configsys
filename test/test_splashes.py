@@ -280,7 +280,7 @@ def test_module_with_no_exports_is_skipped(tmp_path):
     plugins.set_trust(tf, 'empty', plugins.plugin_identity(pdir))
     loaded, skipped = plugins.load_code(tmp_path / 'plugins', tf, [{'source': 'github:x/empty'}],
                                         lambda cls: None)
-    assert loaded == [] and 'no DRIVERS or SPLASHES' in dict(skipped)['empty']
+    assert loaded == [] and 'no DRIVERS, SPLASHES or VCS' in dict(skipped)['empty']
 
 
 # -- plugin name as an alias for its splash (config UX) -----------------------
