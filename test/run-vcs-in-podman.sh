@@ -19,6 +19,6 @@ echo ">> jj $(podman run --rm "$img" jj --version | cut -d' ' -f2) · $(podman r
 if [ $# -eq 0 ]; then
     set -- -q test/test_vcs_backends.py test/test_vcs_detect.py test/test_vcs_merge3.py \
         test/test_vcs_hg.py test/test_vcs_jj.py test/test_vcs_fossil.py test/test_vcs_svn.py \
-        test/test_vcs_cvs.py test/test_vcs_p4.py
+        test/test_vcs_cvs.py test/test_vcs_p4.py test/test_vcs_builds.py
 fi
 podman run --rm "$img" .venv/bin/python -m pytest -p no:cacheprovider "$@"

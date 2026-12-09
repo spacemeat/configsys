@@ -532,6 +532,57 @@ class FossilSync(VcsSync):
     def _repo(self):
         return Fossil(self.root)
 
+    # -- upstream builds -------------------------------------------------------------------------
+
+    builds = go_builds = True
+
+    @staticmethod
+    def sh_is_tree(src):
+        src = shlex.quote(str(src))
+        return f'{{ [ -e {src}/.fslckout ] || [ -e {src}/_FOSSIL_ ]; }}'
+
+    @staticmethod
+    def _sh_dirty(src):
+        '''The edits and the files Fossil doesn't track (dotfiles — configsys's markers, the
+        repository file — and ignored files aside), as text: empty = clean.'''
+        return f'$(cd {shlex.quote(str(src))} && {_F()} changes && {_F()} extras)'
+
+    @staticmethod
+    def sh_tree_clean(src, keep):
+        return f'{{ ! {FossilSync.sh_is_tree(src)} || [ -z "{FossilSync._sh_dirty(src)}" ]; }}'
+
+    @staticmethod
+    def sh_build_acquire(src, url, ref, *, claim, cloned, adopted, keep, guard_msg, force):
+        '''(VcsSync.sh_build_acquire.) The clone's repository file lives inside the tree
+        (`.configsys.fossil`, autosync off, as a plugin clone's does; its default user `configsys`,
+        so a pull never asks who you are). A tree configsys made pulls
+        from `url` (which fossil then remembers — a changed `repo:` re-points it), `checkout --force`d to `ref` (`trunk` for HEAD) and
+        cleaned of every file Fossil doesn't track — ignored ones and dotfiles too — but `keep` and
+        its own repository file; an adopted tree pulls and runs a plain `fossil update`.'''
+        is_tree = FossilSync.sh_is_tree(src)
+        guard = ('' if force else
+                 f'{{ [ -z "{FossilSync._sh_dirty(src)}" ] || {{ {guard_msg}; exit 4; }}; }} && ')
+        src = shlex.quote(str(src))
+        repo = f'{src}/{REPO_FILE}'
+        urlq = shlex.quote(url)
+        rev = 'trunk' if ref == 'HEAD' else ref
+        spare = shlex.quote(f'{keep},{REPO_FILE}')
+        pristine = (f'( cd {src} && {_F()} pull {urlq} ) && '    # a URL given to pull is remembered: re-pointed
+                    f'{guard}( cd {src} && {_F()} checkout --force -- {shlex.quote(rev)} && '
+                    f"{_F()} clean --force --dotfiles --emptydirs --ignore '' --keep {spare} --disable-undo )")
+        adopted_co = (f'( cd {src} && {_F()} pull && {_F()} update'
+                      + ('' if ref == 'HEAD' else f' -- {shlex.quote(ref)}') + ' )')
+        return (f'{claim}{{ {is_tree} || {{ mkdir -p {src} && '
+                f'{_F()} clone --admin-user configsys -- {urlq} {repo} && '
+                f'{_F()} user default configsys -R {repo} && {_F()} settings autosync off -R {repo} && '
+                f'( cd {src} && {_F()} open --force --nosync -- {REPO_FILE} ) && touch {cloned}; }}; }} && '
+                f'if [ -e {adopted} ]; then {adopted_co}; else {pristine}; fi')
+
+    @staticmethod
+    def sh_temp_checkout(url, dest, ref):
+        return (f'mkdir -p {dest} && {_F()} clone -- {shlex.quote(url)} {dest}/{REPO_FILE} && '
+                f'( cd {dest} && {_F()} open --nosync -- {REPO_FILE} {shlex.quote(ref)} )')
+
     def clone(self, url, env=None):
         repo = shlex.quote(str(self.root / REPO_FILE))
         return self.runner.run(

@@ -465,6 +465,51 @@ class HgSync(VcsSync):
             return []
         return [ln for ln in (r.stdout or '').split() if ln and ln != NULL]
 
+    # -- upstream builds -------------------------------------------------------------------------
+
+    builds = go_builds = True
+
+    @staticmethod
+    def _sh_hg():
+        return f'HGPLAIN=1 {shlex.quote(exe("hg"))}'
+
+    @staticmethod
+    def sh_is_tree(src):
+        return f'[ -d {shlex.quote(str(src))}/.hg ]'
+
+    @staticmethod
+    def sh_tree_clean(src, keep):
+        src = shlex.quote(str(src))
+        return (f'{{ [ ! -d {src}/.hg ] || [ -z "$({HgSync._sh_hg()} --cwd {src} status '
+                f'-X {shlex.quote("glob:" + keep)})" ]; }}')
+
+    @staticmethod
+    def sh_build_acquire(src, url, ref, *, claim, cloned, adopted, keep, guard_msg, force):
+        '''(VcsSync.sh_build_acquire.) A tree configsys made pulls from `url` itself (a changed
+        `repo:` needs no re-pointing) and is updated with `--clean` to `ref` — a branch name goes to
+        that branch's newest head, `default` for HEAD — then purged (`--all`: ignored files too);
+        an adopted tree pulls from its own default path and updates with `--check` (refusing,
+        rather than merging into, your uncommitted edits).'''
+        src = shlex.quote(str(src))
+        hg = f'{HgSync._sh_hg()} --cwd {src}'
+        urlq, keepx = shlex.quote(url), shlex.quote('glob:' + keep)
+        rev = 'default' if ref == 'HEAD' else ref
+        dirty = f'[ -z "$({hg} status -X {keepx})" ]'
+        guard = '' if force else f'{{ {dirty} || {{ {guard_msg}; exit 4; }}; }} && '
+        pristine = (f'{hg} update --clean --quiet -r {shlex.quote(rev)} && '
+                    f'{hg} --config extensions.purge= purge --all -X {keepx}')
+        adopted_co = (f'{hg} update --check --quiet' if ref == 'HEAD'
+                      else f'{hg} update --check --quiet -r {shlex.quote(ref)}')
+        return (f'{claim}{{ [ -d {src}/.hg ] || {{ {HgSync._sh_hg()} clone --quiet --noupdate '
+                f'{HgSync._BATCH} -- {urlq} {src} && touch {cloned}; }}; }} && '
+                f'if [ -e {adopted} ]; then {hg} pull --quiet {HgSync._BATCH} && {adopted_co}; '
+                f'else {hg} pull --quiet {HgSync._BATCH} -- {urlq} && {guard}{pristine}; fi')
+
+    @staticmethod
+    def sh_temp_checkout(url, dest, ref):
+        return (f'{HgSync._sh_hg()} clone --quiet {HgSync._BATCH} -u {shlex.quote(ref)} '
+                f'-- {shlex.quote(url)} {dest}')
+
     def clone(self, url, env=None):
         return self.runner.run(f'{shlex.quote(exe("hg"))} clone --quiet --noupdate {self._BATCH} -- {shlex.quote(url)} {self.dq}',
                                capture=False, env=env or self.noninteractive_env())

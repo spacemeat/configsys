@@ -455,7 +455,9 @@ first, so the link points at your own content.
 
 A `via: source` component builds only in a checkout configsys created. **`install --adopt`** lets it
 build in one you already have: configsys then only fetches and checks out there, never cleans it,
-and `remove` never deletes it.
+and `remove` never deletes it. The checkout may be git, Mercurial, Fossil, Subversion or CVS: a
+recipe names its repository's system with `vcs:` (or its URL's scheme), and an adopted checkout is
+driven by whatever system it is.
 
 **`set-version`** needs a method that can install a chosen version — a package manager or a
 language toolchain, for example. Methods that install only the version their route names

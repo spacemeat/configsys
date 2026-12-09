@@ -33,7 +33,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from .base import BRANCHES, HISTORY, REVIEW_DIFF, UNDO_AFTER_PUSH, Result, VcsSync, exe, run
+from .base import BRANCHES, HISTORY, REVIEW_DIFF, UNDO_AFTER_PUSH, Result, VcsSync, exe, keep_re, run
 from .held import HeldVcs
 
 _REV = re.compile(r'^r(\d+)$')
@@ -324,6 +324,92 @@ class SvnSync(VcsSync):
 
     def _repo(self):
         return Svn(self.root)
+
+    # -- upstream builds -------------------------------------------------------------------------
+
+    builds = go_builds = True
+
+    @staticmethod
+    def _sh_svn():
+        return f'LC_ALL=C {shlex.quote(exe("svn"))} --non-interactive'
+
+    @staticmethod
+    def _sh_target(url, ref):
+        '''(shell setting CFS_SVN_URL — a command to chain with `&&` — and the `-r N` flag or ''),
+        or None when `ref` names nothing here: a revision (`r123` / `123`), HEAD (the URL itself), or
+        a branch or tag beside the URL's `trunk` (standard layout; a branch when there is one).'''
+        if re.match(r'^r?\d+$', ref):
+            return f'CFS_SVN_URL={shlex.quote(url)}', f'-r {ref.lstrip("r")}'
+        if ref == 'HEAD':
+            return f'CFS_SVN_URL={shlex.quote(url)}', ''
+        root, kind, _name = layout(url)
+        if not kind:
+            return None
+        branch, tag = shlex.quote(f'{root}/branches/{ref}'), shlex.quote(f'{root}/tags/{ref}')
+        return (f'{{ if {SvnSync._sh_svn()} info -- {branch} >/dev/null 2>&1; then CFS_SVN_URL={branch}; '
+                f'else CFS_SVN_URL={tag}; fi; }}'), ''
+
+    @staticmethod
+    def _sh_unplaced(url, ref):
+        return (f'{{ echo "configsys: Subversion ref {ref!r} is neither a revision nor a branch or tag '
+                f'(the repository {url} has no trunk/branches/tags layout)" >&2; exit 2; }}')
+
+    @staticmethod
+    def sh_is_tree(src):
+        return f'[ -d {shlex.quote(str(src))}/.svn ]'
+
+    @staticmethod
+    def _sh_dirty(src, keep):
+        return f'$({SvnSync._sh_svn()} status {src} | grep -E -v {shlex.quote(keep_re(keep))})'
+
+    @staticmethod
+    def sh_tree_clean(src, keep):
+        src = shlex.quote(str(src))
+        return f'{{ [ ! -d {src}/.svn ] || [ -z "{SvnSync._sh_dirty(src, keep)}" ]; }}'
+
+    @staticmethod
+    def sh_build_acquire(src, url, ref, *, claim, cloned, adopted, keep, guard_msg, force):
+        '''(VcsSync.sh_build_acquire.) A tree configsys made is reverted, rid of every unversioned
+        and ignored file (`svn cleanup --remove-unversioned --remove-ignored`; `keep` is moved aside
+        meanwhile — cleanup can't spare a name) and switched to the ref's URL / revision; an adopted
+        tree is updated (switched, for a branch or tag ref), never cleaned. A tree from another
+        repository is cloned afresh (`tree_moved`).'''
+        target = SvnSync._sh_target(url, ref)
+        if target is None:
+            return SvnSync._sh_unplaced(url, ref)
+        setu, rev = target
+        svn, srcq = SvnSync._sh_svn(), shlex.quote(str(src))
+        guard = ('' if force else
+                 f'{{ [ -z "{SvnSync._sh_dirty(srcq, keep)}" ] || {{ {guard_msg}; exit 4; }}; }} && ')
+        cleanup = (f'cfs_k=$(mktemp -d) && find {srcq} -maxdepth 1 -name {shlex.quote(keep)} '
+                   f'-exec mv {{}} "$cfs_k"/ \\; && {{ {svn} cleanup --remove-unversioned --remove-ignored '
+                   f'{srcq}; cfs_r=$?; find "$cfs_k" -mindepth 1 -maxdepth 1 -exec mv {{}} {srcq}/ \\; ; '
+                   f'rmdir "$cfs_k"; [ $cfs_r -eq 0 ]; }}')
+        pristine = (f'{guard}{svn} revert -R -q {srcq} && {cleanup} && '
+                    f'{svn} switch -q --ignore-ancestry {rev} "$CFS_SVN_URL" {srcq}')
+        moves = ref != 'HEAD' and not re.match(r'^r?\d+$', ref)
+        adopted_co = (f'{svn} switch -q {rev} "$CFS_SVN_URL" {srcq}' if moves
+                      else f'{svn} update -q {rev} {srcq}')
+        return (f'{claim}{setu} && {{ [ -d {srcq}/.svn ] || {{ {svn} checkout -q {rev} "$CFS_SVN_URL" '
+                f'{srcq} && touch {cloned}; }}; }} && '
+                f'if [ -e {adopted} ]; then {adopted_co}; else {pristine}; fi')
+
+    @staticmethod
+    def sh_temp_checkout(url, dest, ref):
+        target = SvnSync._sh_target(url, ref)
+        if target is None:
+            return SvnSync._sh_unplaced(url, ref)
+        setu, rev = target
+        return f'{setu} && {SvnSync._sh_svn()} checkout -q {rev} "$CFS_SVN_URL" {dest}'
+
+    @staticmethod
+    def go_ref(commit):
+        return f'r{int(commit)}'                        # Go pads a Subversion revision to 12 digits
+
+    @staticmethod
+    def tree_moved(src, url):
+        root = Svn(src)._info('repos-root-url') if (Path(src) / '.svn').is_dir() else ''
+        return bool(root) and not (url.rstrip('/') + '/').startswith(root.rstrip('/') + '/')
 
     def clone(self, url, env=None):
         return self._svn(f'checkout --quiet -- {shlex.quote(url)} {self.dq}', capture=False, env=env)

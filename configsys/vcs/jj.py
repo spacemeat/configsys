@@ -394,6 +394,8 @@ class JjSync(VcsSync):
     '''The sync half of Jujutsu: clone (colocated) / fetch / move to a ref through the runner.'''
 
     vcs_class = Jj
+    build_refusal = ('a Jujutsu upstream is a git repository, and jj keeps no build tree pristine — '
+                     'build it with `vcs: git`')
 
     @property
     def dq(self):

@@ -358,6 +358,8 @@ class P4Sync(VcsSync):
     '''The sync half of Perforce: the client made and synced through the runner.'''
 
     vcs_class = P4
+    build_refusal = ("configsys doesn't build from a Perforce depot (each build tree would need a client "
+                     "of its own on every machine)")
 
     @property
     def dq(self):

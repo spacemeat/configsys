@@ -569,12 +569,20 @@ Driver-specific fields include:
   `$VERSION`, `$ARCH` and `$SUDO` filled in — at system scope `$SUDO` is how this machine gets
   root (`sudo`, `doas` where only doas is installed, or empty when configsys already runs as root),
   at user scope it is empty, and a system-scope recipe without it is refused; `$SUDO_USER` and other
-  longer names are left alone), `repo:` (a git URL) or `url:`/`version:`
-  (a source archive; `archive:` and `strip:`, default 1, as for tarball), `ref:`, `tag-prefix:`,
+  longer names are left alone), `repo:` (the repository to clone) or `url:`/`version:`
+  (a source archive; `archive:` and `strip:`, default 1, as for tarball), `vcs:` (the repository's
+  version-control system: `git`, `hg`, `fossil`, `svn` or `cvs`; without it the URL's own scheme
+  says — `hg+https://…`, `svn://…`, `:pserver:…/<module>` — else git; add the system's tool to
+  `requires:`, e.g. `requires: mercurial`, which `check` reminds you of), `ref:` (a tag, branch or
+  commit; in Subversion a revision `r123` or a branch or tag beside the URL's `trunk`), `tag-prefix:`,
   `installDir:` (where the tree lands, default `$CONFIGSYS_SRC_DIR/<component>` under your home at
   either scope), `prefix:` (default `~/.local`,
   or `/usr/local` at system scope), `build-path:` (extra PATH entries for the build),
-  `uninstall-cmd:`, `location:` (the path to display).
+  `uninstall-cmd:`, `location:` (the path to display). Every build starts from a pristine tree at
+  the ref: your edits to a tree configsys cloned stop the build (`install --force` discards them),
+  and untracked and ignored files go; a tree you adopted (`install --adopt`) is only updated, never
+  cleaned or deleted, whatever system it is. When a recipe moves to another system (or, in CVS, to
+  another module), a clean tree configsys cloned is cloned afresh.
 - **script**: `install-cmd:` (required), `version-cmd:` + `version-re:`, `latest-cmd:`,
   `uninstall-cmd:`, `upgrade-cmd:`, `set-version-cmd:`, `location:`. The commands run as you; a
   step that needs root writes `$SUDO` before it (`$SUDO rm -f /usr/local/bin/helm`), filled in as
@@ -588,11 +596,12 @@ Driver-specific fields include:
   distribution installed is not a pip install. For both, "latest" is the newest release whose
   `requires_python` admits the interpreter in use, so a release that dropped your Python never
   reads as an available upgrade.
-- **go-install**: `name:` (the package path), `version:`, and `checkout: true` to build from a git
+- **go-install**: `name:` (the package path), `version:`, and `checkout: true` to build from a
   checkout of the module instead of `go install <path>@<version>` — for a module whose `go.mod` has
   `replace` directives, which `go install` refuses. `name:` must then be the module root; `repo:`
-  overrides the clone URL. The build still targets the version the Go module proxy names, so update
-  checks work as usual. Add `git` to the binding's `requires:`.
+  overrides the clone URL and `vcs:` its system (`git` by default; `hg`, `fossil` or `svn`, as for
+  source). The build still targets the version the Go module proxy names, so update checks work as
+  usual. Add the system's tool to the binding's `requires:` (`git`, `mercurial`, …).
 - **cargo**, **npm**, **gem**, **opam**, **luarocks** and **cabal**: `name:` (the crate, package,
   gem, opam package, rock or Hackage package) and optionally `version:` (a discovery source, so
   configsys can tell when an update exists). cabal also takes `exe:`, the executable's name when it
@@ -1349,7 +1358,8 @@ Each `via:` value names a driver:
 - the distribution drivers: `flatpak`, `snap`, `appImage`, `tarball` (also bare executables and
   `.zip` archives), `native-pkg-file` (an upstream release's `.deb`/`.rpm`/pacman package installed
   with the OS package tool; distinct from repo `native`, since it doesn't ride system updates),
-  `source` (build from a git checkout or source archive with declared `build:` commands), `font`,
+  `source` (build from a checkout — git, Mercurial, Fossil, Subversion or CVS — or a source archive
+  with declared `build:` commands), `font`,
   and `script` (declared install/version/uninstall commands);
 - the config drivers: `dotfiles` and `glue`;
 - the language toolchains and their module or version installers: `cargo`, `pip`, `pipx`, `npm`,

@@ -501,6 +501,43 @@ def _as_parts(v):
     return [v] if isinstance(v, str) else [x for x in (v or []) if isinstance(x, str)]
 
 
+def build_upstream(binding):
+    '''(system name, URL) of the repository a binding's build fetches — a source binding's `repo:`,
+    a go-install `checkout: true`'s module (its `repo:`, else https://<name>) — or None.'''
+    from . import vcs
+    d = binding.details
+    if binding.via == 'source' and d.get('repo'):
+        repo = d['repo']
+    elif binding.via == 'go-install' and str(d.get('checkout')).strip().lower() in ('true', 'yes', 'on', '1'):
+        repo = d.get('repo') or f"https://{str(d.get('name') or '').split('@', 1)[0]}"
+    else:
+        return None
+    return vcs.upstream(repo, d.get('vcs'))
+
+
+def build_upstream_issues(binding, comp, drivers):
+    '''[(kind, message)] for a binding whose build fetches a repository: a `vcs:` (or scheme) no
+    build can fetch with (`vcs-build`), and a system whose tool nothing it requires installs
+    (`vcs-requires`: the binding's, the component's and the driver's own `requires:` are read).'''
+    from . import vcs
+    from .resolve import cap_names
+    up = build_upstream(binding)
+    if up is None:
+        return []
+    name, url = up
+    why = vcs.build_refusal(name, go=binding.via == 'go-install')
+    if why:
+        return [('vcs-build', f'binding via:{binding.via} ({url}): {why} — it never installs')]
+    need = vcs.SYSTEMS[name].component
+    have = (set(cap_names(binding.details.get('requires'))) | set(cap_names(getattr(comp, 'requires', ())))
+            | set(cap_names((drivers or {}).get(binding.via) or ())))
+    if need in have:
+        return []
+    return [('vcs-requires', f'binding via:{binding.via} builds from a {vcs.SYSTEMS[name].label} '
+             f'repository ({url}) but nothing it requires installs {vcs.SYSTEMS[name].tool} — add '
+             f'`requires: {need}`')]
+
+
 def validate(components, cascade, drivers, pending_vias=frozenset(), never_auto_drivers=None,
              components_checked=False, preference=None):
     '''Lint the merged component set -> [Issue] (empty = clean). Errors: ambiguity, a parts cycle,
@@ -587,6 +624,8 @@ def validate(components, cascade, drivers, pending_vias=frozenset(), never_auto_
                 # resolves to the bare scope base ($HOME / /opt) -> catastrophic. Require a dedicated one.
                 add('tarball-no-installdir', 'via:tarball needs an installDir (it is rm -rf\'d on '
                     '(re)install; a missing one resolves to the scope base — $HOME or /opt)', comp)
+            for kind, msg in build_upstream_issues(b, comp, drivers):
+                add(kind, msg, comp, 'warning')
             for cap in cap_names(b.details.get('requires')):   # cap_names: tolerates versioned {cap: floor} entries
                 if cap not in providable:
                     add('dangling-requires', f'requires {cap!r} which nothing provides', comp, 'warning')

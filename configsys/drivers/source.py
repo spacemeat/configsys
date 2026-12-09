@@ -1,4 +1,5 @@
-'''source.py — the source driver: build a component from a git checkout.
+'''source.py — the source driver: build a component from a checkout (git, Mercurial, Fossil,
+Subversion or CVS) or a source archive.
 
 A first-class, DECLARATIVE build-from-source medium for the simple majority (`./configure &&
 make && make install` into a prefix). The component declares its build as route data — no
@@ -7,9 +8,9 @@ per-app Python — so `via: source` is just another binding a base component, a 
 Genuinely gnarly builds (GPU-SDK resolution, EULAs, vendor bootstrap scripts) still warrant a
 bespoke plugin driver; this is for the ones that don't.
 
-Acquisition is either git or an archive; `build:` is what makes this the source (not tarball)
-driver — tarball = acquire an archive and run it as-is (binary); source = acquire (git OR
-archive) and build it. The download/extract step is the same code both drivers share.
+Acquisition is either a checkout or an archive; `build:` is what makes this the source (not
+tarball) driver — tarball = acquire an archive and run it as-is (binary); source = acquire
+(checkout OR archive) and build it. The download/extract step is the same code both drivers share.
 
 Route fields (on the binding):
   build:        (required) shell command(s) — a string or a list run in sequence — executed IN
@@ -17,13 +18,19 @@ Route fields (on the binding):
                 (e.g. `./configure --prefix=$PREFIX && make -j && $SUDO make install`). $SUDO is
                 the escalator's word at system scope (`sudo`, `doas`, or empty as root —
                 privilege.py) and empty at user scope — a system-prefix recipe must use it
-  repo:         git URL to clone  (git acquisition; `requires: git`), OR
+  repo:         the repository to clone (checkout acquisition), OR
   url: / version:+asset:          a source archive to download  (`requires: curl`) — reuses the
                 same url template / github discovery as the tarball driver
   strip:        (archive only, tar) leading path components to drop; default 1 (source tarballs
                 wrap their contents in a `foo-<version>/` dir). Set 0 to disable.
+  vcs:          (optional) the repository's version-control system — git, hg, fossil, svn or cvs
+                (configsys/vcs/: each backend's sh_build_acquire). Without it the URL's own scheme
+                says (`hg+https://…`, `svn://…`, `:pserver:…` — vcs.upstream), else git. The tool
+                is the system's component: give the binding `requires: mercurial` (`check` warns
+                when the system's component isn't required). jj and Perforce don't build.
   version:      (optional) a discovery spec (github/…) or literal; "latest" = that version
-  ref:          (optional) explicit git ref (tag/branch/commit); overrides version→tag
+  ref:          (optional) explicit ref (tag/branch/commit — a Subversion revision `r123`, or a
+                branch/tag beside the URL's `trunk`); overrides version→tag
   tag-prefix:   (optional) prepended to the version to form the tag (e.g. `v`)
   installDir:   (optional) where the source tree lands (cloned or extracted); bare-relative resolves
                 under the USER base at either scope — the tree is a build cache you own, never root's
@@ -42,15 +49,20 @@ source tree, so inspection is stateless (the tarball driver's model). No native 
 in the ledger.
 
 UPGRADE: a branch recipe (no `version:`, or `ref: <branch>`) follows the REMOTE branch — after the
-fetch the tree is reset to `origin/<branch>` (the remote's default branch for HEAD), so an upgrade
-builds the new upstream commit; a tag/sha ref is checked out as-is. A changed `repo:` re-points a
-configsys-made tree's `origin`. An adopted checkout is fast-forwarded only (`merge --ff-only`).
+fetch the tree is reset to `origin/<branch>` (the remote's default branch for HEAD; hg's `default`,
+Fossil's `trunk`, the URL itself in Subversion, the trunk in CVS), so an upgrade builds the new
+upstream commit; a tag/sha ref is checked out as-is. A changed `repo:` re-points a configsys-made
+tree (a system that can't re-point it — CVS to another module, Subversion to another repository —
+and a changed system clone it afresh: `_upstream`). An adopted checkout is only updated (git
+`merge --ff-only`, hg `update --check`), driven by the system it is, whatever the route says.
 
-REBUILD SEMANTICS: install/upgrade REBUILD unconditionally. A configsys-made git tree is made
-PRISTINE first — after fetch we force-checkout the ref (`git checkout -f`, resetting tracked files a build step may patch) and
-`git clean -xfd` (removing git-ignored build artifacts, e.g. a cached CMakeCache.txt) so a recipe
-change or a failed partial build can't be masked by stale state (an adopted checkout is only
-fetched and checked out — never cleaned). There is no "already built, skip":
+REBUILD SEMANTICS: install/upgrade REBUILD unconditionally. A configsys-made tree is made
+PRISTINE first — after fetch we force-checkout the ref (`git checkout -f`, resetting tracked files a
+build step may patch) and remove every untracked and ignored file (`git clean -xfd`, `hg purge
+--all`, `fossil clean`, `svn cleanup --remove-unversioned --remove-ignored`, CVS's unknown files) —
+removing build artifacts, e.g. a cached CMakeCache.txt — so a recipe change or a failed partial
+build can't be masked by stale state (an adopted checkout is only fetched and checked out — never
+cleaned). There is no "already built, skip":
 `configsys install <comp>` re-runs the whole build (use `install --no-deps <comp>` to rebuild just
 this component without re-running its dependency installs). The version marker is the only thing
 preserved across the clean, so a failed rebuild still reads as installed (the artifacts live under
@@ -63,8 +75,8 @@ import shlex
 
 from ..driver import Driver
 from ..privilege import fill_sudo, names_sudo
+from .. import vcs
 from ..runner import Result
-from ..vcs.git import GitSync
 
 MARKER_PREFIX = Driver.MARKER_PREFIX
 
@@ -99,8 +111,41 @@ class Source(Driver):
     def _marker(self, rc):
         return self.marker_path(self._src_dir(rc), rc)
 
+    def _upstream(self, rc, src, repo, force):
+        '''(the sync class that fetches, the URL its tool takes, a shell prefix, a refusal or None).
+        A new tree uses the route's system (vcs.upstream). A tree that isn't configsys's (adopted,
+        or about to be) is driven by the system it IS. A tree configsys made under another system,
+        or from somewhere its system can't re-point (`tree_moved`), is cloned afresh — only when it
+        holds no local changes (else refused, unless --force); configsys's markers carry over.'''
+        name, url = vcs.upstream(repo, rc.fields.get('vcs'))
+        why = vcs.build_refusal(name)
+        if why:
+            return None, url, '', f'{rc.comp}: {why}'
+        wanted = vcs.BACKENDS[name].sync_class
+        here = vcs.detect(src) if src.is_dir() else None
+        if here is None:
+            return wanted, url, '', None
+        have = vcs.BACKENDS.get(here)
+        have = have.sync_class if have is not None and have.sync_class.builds else None
+        if not self._own_marker(rc, 'cloned').exists():
+            if have is None:
+                return None, url, '', (f"{rc.comp}: {src} is a {vcs.SYSTEMS[here].label} checkout, which "
+                                       f"configsys doesn't build in")
+            return have, url, '', None
+        if here == name and not wanted.tree_moved(src, url):
+            return wanted, url, '', None
+        srcq, keep = shlex.quote(str(src)), f'{MARKER_PREFIX}*'
+        what = (f'a {vcs.SYSTEMS[here].label} checkout' if here != name else 'a checkout of another repository')
+        clean = 'true' if force else (have.sh_tree_clean(src, keep) if have is not None else 'false')
+        prefix = (f'cfs_keep=$(mktemp -d) && {{ {clean} || {{ echo "configsys: {src} is {what} that the '
+                  f'route no longer builds from, and it has local changes — move them elsewhere, or '
+                  f'\\`install --force\\` to discard them" >&2; rmdir "$cfs_keep"; exit 4; }}; }} && '
+                  f'find {srcq} -maxdepth 1 -name {shlex.quote(keep)} -exec mv {{}} "$cfs_keep"/ \\; && '
+                  f'rm -rf {srcq} && ')
+        return wanted, url, prefix, None
+
     def _ref(self, rc, version):
-        '''The git ref to check out: an explicit `ref:`, else `tag-prefix`+version, else HEAD.'''
+        '''The ref to check out: an explicit `ref:`, else `tag-prefix`+version, else HEAD.'''
         if rc.fields.get('ref'):
             return str(rc.fields['ref'])
         if version:
@@ -169,7 +214,7 @@ class Source(Driver):
 
         mine_q = shlex.quote(f'{MARKER_PREFIX}*')
         repo = rc.fields.get('repo')
-        if repo:                                    # git acquisition: clone-or-fetch, checkout ref
+        if repo:                                    # checkout acquisition: clone-or-fetch, checkout ref
             ref = self._ref(rc, version)
             # After checkout, scrub the tree PRISTINE (`git clean -xfd`): a reused checkout keeps
             # git-ignored build artifacts — an out-of-source `build/` with a cached CMakeCache.txt,
@@ -180,13 +225,17 @@ class Source(Driver):
             # An ADOPTED checkout is yours: a plain checkout (it fails rather than overwrite your
             # edits), no clean. A configsys-made tree with local changes (you edited config.h, a
             # failed build patched a file) is refused unless --force, which discards them.
-            refq = shlex.quote(ref)
-            repoq = shlex.quote(repo)
-            acquire = GitSync.sh_source_acquire(
-                srcq, repoq, refq, ref, claim=claim, cloned=clq, adopted=adq,
-                mine=shlex.quote(f'{MARKER_PREFIX}*'), exclude=f'{MARKER_PREFIX}*', force=force,
+            sync, url, reclone, why = self._upstream(rc, src, repo, force)
+            if why:
+                return Result.fail(why)
+            acquire = reclone + sync.sh_build_acquire(
+                src, url, ref, claim=claim, cloned=clq, adopted=adq, keep=f'{MARKER_PREFIX}*',
+                force=force,
                 guard_msg=(f'echo "configsys: {src} has local changes — commit or stash them, or '
                            f'\\`install --force\\` to discard them" >&2'))
+            if reclone:                             # configsys's markers back into the new tree
+                acquire += (f' && {{ find "$cfs_keep" -mindepth 1 -maxdepth 1 -exec mv -f {{}} {srcq}/ \\; ; '
+                            f'rmdir "$cfs_keep"; }}')
             stamp = version or ref
         else:                                       # archive acquisition: download + extract
             # the version of the archive actually fetched (an asset glob's release may differ from
@@ -255,7 +304,11 @@ class Source(Driver):
         # only touch a tree we manage (our marker present); DELETE it only when configsys created it,
         # it is a safe path, and it holds no local changes — else it stays, and we say so (A9)
         unsafe = self.unsafe_dir_reason(src)
-        clean = GitSync.sh_checkout_clean(srcq, f'{MARKER_PREFIX}*')
+        here = vcs.detect(src) if src.is_dir() else None
+        backend = vcs.BACKENDS.get(here) if here else None
+        clean = ('true' if here is None else          # not a checkout (an archive's tree)
+                 backend.sync_class.sh_tree_clean(src, f'{MARKER_PREFIX}*')
+                 if backend is not None and backend.sync_class.builds else 'false')
         drop = ('false' if unsafe else f'[ -e {cloned} ] && {clean}')
         cmd = (f'if [ -f {shlex.quote(str(self._marker(rc)))} ]; then {pre}'
                f'if {drop}; then rm -rf {srcq}; else rm -f {shlex.quote(str(self._marker(rc)))}; '

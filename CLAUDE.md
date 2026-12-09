@@ -227,7 +227,10 @@ nothing on a detached primary or under --pretend). Every git call in the codebas
 version-control backend in `configsys/vcs/` (`vcs.git.Git` — the repository half, the primary's
 argv-and-scrubbed-env discipline, `primarygit.PrimaryRepo` is its old name — and `vcs.git.GitSync`,
 the sync half through the runner: plugin sync, review cache, `plugin init`, and the shell fragments
-the source/go-install/aur drivers splice in); `test/test_vcs_backends.py` fails on a git command
+the source/go-install/aur drivers splice in — every `VcsSync` with `builds` has its own
+`sh_build_acquire` / `sh_tree_clean` / `sh_temp_checkout`, so a source or go-install binding's
+upstream is fetched by `vcs.upstream(repo, vcs:)`'s system, `check` lints `vcs-requires` /
+`vcs-build` — `routecheck.build_upstream_issues`); `test/test_vcs_backends.py` fails on a git command
 spelled anywhere else. `vcs.SYSTEMS` knows git/jj/hg/fossil/svn/p4/cvs by sight (markers, tool,
 component, URL schemes): a repo's system is read from its checkout (`vcs.detect`, tie-broken by the
 uniform `vcs-preference:` setting), else said by its source (`vcs.for_source`: a plugins entry's
@@ -305,8 +308,9 @@ names a Driver 1:1: the OS package managers apt, dnf, pacman, aur, zypper, apk, 
 the names are routes.hu's generated `component-names: { chimera-apk: … }`, tools/chimeranames.py),
 xbps, brew, rpm-ostree; tarball, native-pkg-file (an upstream release's .deb/.rpm installed with the OS package
 tool — its own via, since it doesn't ride `apt upgrade`), flatpak, snap, appImage, font, script
-(declared commands), source (a declarative build; only in a tree it cloned or one you `install
---adopt`ed, and `remove` deletes only a clean tree it created); the config drivers dotfiles (an
+(declared commands), source (a declarative build from a git/hg/fossil/svn/cvs checkout or an
+archive; only in a tree it cloned or one you `install --adopt`ed — driven by the system it is — and
+`remove` deletes only a clean tree it created); the config drivers dotfiles (an
 app's own config: a `.cfs` store dir + manifest, linked into place) and glue (per-shell `conf.d`
 snippets in load-order bands, the `configsys-glue` preludes, user glue, the shell-writes guard —
 docs/shell-glue.md), both placing links only through

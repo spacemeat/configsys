@@ -1,6 +1,6 @@
 # VCS backends — git behind a `Vcs` class, plus hg, fossil, jj, svn, cvs and p4
 
-> **Status: IN PROGRESS** — decisions locked 2026-12-08; phases 0 (git behind `configsys/vcs/`), 1 (detection, `vcs-preference:`, `vcs:`, jujutsu), 2 (hg, jj, fossil — primary + plugin sync) and 3 (held changes; svn, cvs, p4) done 2026-12-08/09; phases 4–6 not started.
+> **Status: IN PROGRESS** — decisions locked 2026-12-08; phases 0 (git behind `configsys/vcs/`), 1 (detection, `vcs-preference:`, `vcs:`, jujutsu), 2 (hg, jj, fossil — primary + plugin sync), 3 (held changes; svn, cvs, p4) and 4 (upstream builds) done 2026-12-08/09; phases 5–6 not started.
 
 ## Goal
 
@@ -246,8 +246,34 @@ and plugins don't break.
    host; cvs (Arch's 1.11.23) and p4 (Perforce's r24.2 p4 + p4d, a server per test over an `rsh:`
    port) in `test/run-vcs-in-podman.sh`; test_vcs_detect's "undriven" cases now remove svn's backend
    (every known system has one).
-4. **Upstream builds:** `vcs:` on source and go-install bindings (+ the `requires:` lint), using the
-   fetch half.
+4. **Upstream builds:** *(done)* `vcs:` on source and go-install bindings (+ the `requires:` lint),
+   using the fetch half.
+   *As built:* `VcsSync` gained the build half — `builds` / `go_builds` / `build_refusal`, and the
+   shell fragments `sh_is_tree`, `sh_tree_clean(src, keep)`, `sh_build_acquire(src, url, ref, *,
+   claim, cloned, adopted, keep, guard_msg, force)`, `sh_temp_checkout(url, dest, ref)`, plus
+   `go_ref` (svn: a pseudo-version's padded revision → `rN`) and `tree_moved` (svn: another
+   repository root; cvs: another root or module) — exempt from the contract test where `builds` is
+   False. git's fragments are the old `sh_source_acquire` / `sh_checkout_clean` /
+   `sh_temp_checkout` (byte-identical commands); hg (`pull URL` + `update --clean` + `purge --all`;
+   adopted: `update --check`), fossil (repository file inside the tree with its own default user
+   `configsys` so a pull never asks who you are, `pull URL` — remembered, so it re-points —
+   `checkout --force`, `clean --dotfiles --ignore '' --keep`), svn (`revert -R` + `cleanup
+   --remove-unversioned --remove-ignored` with configsys's markers moved aside, then `switch`; a
+   ref is `rN` or a branch/tag beside `trunk`, probed branch-first), cvs (`update -C -d -P` then
+   a walk removing what `CVS/Entries` doesn't list — `-I !` doesn't override a `.cvsignore`;
+   `go_builds` False). jj (a git remote: build it with `vcs: git`; no clean) and p4 (a client per
+   build tree per machine — not worth it) refuse. `vcs.upstream(url, declared)`: `vcs:` > the URL's
+   scheme > git — deliberately NOT `vcs-preference` (route data is portable). `vcs.build_refusal`.
+   `Source._upstream`: a fresh tree uses the route's system; a tree that isn't configsys's (adopted,
+   legacy, about to be adopted) is driven by the system on disk; a configsys-made tree under
+   another system or `tree_moved` is re-cloned, guarded by the OLD system's clean test (unless
+   --force), markers carried over through a mktemp dir. Uninstall's clean test is the disk's
+   system's. `routecheck.build_upstream` / `build_upstream_issues` (`vcs-build` for a system that
+   can't build, `vcs-requires` when the binding's + component's + driver's requires lack the
+   system's component — the source driver requires git, so git upstreams stay quiet). floorderive
+   stays GitHub-only. Tests: test/test_vcs_builds.py (the same six real scenarios per system — git,
+   hg, svn on the host; fossil, cvs in `test/run-vcs-in-podman.sh` — plus pretend command shapes,
+   refusals, the go checkout per system, the lint).
 5. **ABI freeze:** `register_vcs`, the `Vcs` docstring's frozen list, `test_abi_surface`,
    docs/plugins.md §7a, `/add-driver`-style checklist for a new backend (and an inventory test like
    `test_driver_inventory`).

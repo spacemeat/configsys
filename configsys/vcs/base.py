@@ -235,6 +235,42 @@ def for_source(source, declared=None, preference=None, local_path=None):
     return order[0], 'preference'
 
 
+def keep_re(keep):
+    '''A `keep` glob as an extended regex matching a status line whose path ends in such a name
+    (for tools whose status output can't exclude it themselves: `? .configsys-x`, `?   /t/.configsys-x`).'''
+    out = ''.join('[^/]*' if c == '*' else '[^/]' if c == '?' else
+                  ('\\' + c if c in '.^$+(){}[]|\\' else c) for c in keep)
+    return f'(^|[/[:space:]]){out}$'
+
+
+def upstream(url, declared=None):
+    '''(system name, the URL its tool is handed) for an upstream a build fetches (a source binding's
+    `repo:`, a go-install checkout's): an explicit `vcs:` (`declared`), else the URL's own scheme
+    (`hg+https://…`, `svn://…`, `:pserver:…`), else git. Route data is portable, so a machine's
+    `vcs-preference:` never changes how an upstream is fetched (unlike a plugin source).'''
+    url = str(url)
+    name = str(declared) if declared else next(
+        (n for n in DEFAULT_PREFERENCE if SYSTEMS[n].names(url)), 'git')
+    system = SYSTEMS.get(name)
+    return name, (system.tool_url(url) if system else url)
+
+
+def build_refusal(name, *, go=False):
+    '''One sentence when an upstream build can't fetch with system `name` (unknown, no backend, or a
+    backend that doesn't build — `go`: a go-install checkout, which Go's own version stamping must
+    understand too), else None.'''
+    why = unsupported(name)
+    if why:
+        return why
+    from . import BACKENDS
+    sync = BACKENDS[name].sync_class
+    if not sync.builds:
+        return sync.build_refusal
+    if go and not sync.go_builds:
+        return f'Go builds no module from a {SYSTEMS[name].label} repository'
+    return None
+
+
 def unsupported(name):
     '''One sentence when configsys can't drive `name` (unknown, or no backend yet), else None.'''
     if name not in SYSTEMS:
@@ -696,6 +732,57 @@ class VcsSync:
     def noninteractive_env():
         '''The env for a background fetch: the tool never prompts.'''
         return None
+
+    # -- upstream builds (drivers/source.py, drivers/go_install.py) ---------------------------------
+    # Shell fragments the drivers splice into one runner command, so `--pretend` echoes the whole
+    # build. `src` is the tree's path (raw — each backend quotes it), `dest` a shell word; `url` /
+    # `ref` raw. `keep` is a glob (configsys's own markers, at the tree's top) a clean spares and a
+    # dirty check ignores.
+
+    BUILD_METHODS = ('sh_is_tree', 'sh_tree_clean', 'sh_build_acquire', 'sh_temp_checkout')
+
+    builds = False            # can a source / go-install binding fetch its upstream with this system?
+    go_builds = False         # ...a go-install checkout too (Go's VCS stamping knows the system)
+    build_refusal = ''        # the sentence when `builds` is False
+
+    @staticmethod
+    def sh_is_tree(src):
+        '''A shell test: `src` is a checkout of this system.'''
+        raise NotImplementedError
+
+    @staticmethod
+    def sh_tree_clean(src, keep):
+        '''A shell test: the checkout `src` has no changes outside `keep` — true too when it isn't a
+        checkout of this system at all.'''
+        raise NotImplementedError
+
+    @staticmethod
+    def sh_build_acquire(src, url, ref, *, claim, cloned, adopted, keep, guard_msg, force):
+        '''The source driver's acquisition: `claim` (the ownership check, a shell prefix), then
+        clone `url` into `src` (touching the `cloned` marker) unless it is already a checkout, then
+        bring the remote in. A tree configsys made is made PRISTINE at `ref` — every local change
+        and every untracked or ignored file outside `keep` gone — unless it has local changes
+        (refused: `guard_msg`, exit 4) and not `force`; an ADOPTED tree (`adopted` marker) is only
+        updated, never cleaned. `ref` 'HEAD' = the remote's default line (git's default branch,
+        hg's `default`, Fossil's `trunk`, the URL itself in Subversion, CVS's trunk); a branch
+        follows the remote; a tag or revision is checked out as it is.'''
+        raise NotImplementedError
+
+    @staticmethod
+    def sh_temp_checkout(url, dest, ref):
+        '''Clone `url` into `dest` (a shell word, not existing yet) and check out `ref`.'''
+        raise NotImplementedError
+
+    @staticmethod
+    def go_ref(commit):
+        '''The ref a Go pseudo-version's 12-character revision names (a commit hash prefix).'''
+        return commit
+
+    @staticmethod
+    def tree_moved(src, url):
+        '''Does the checkout at `src` (a Path) track somewhere this system can't re-point to `url`
+        in place? A tree configsys made is then cloned afresh.'''
+        return False
 
     def remote_tags(self, url, env=None):
         '''The remote's tag names, or None when it can't be read.'''

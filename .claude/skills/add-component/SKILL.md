@@ -189,7 +189,8 @@ Order native-first, then fallbacks. Typical comprehensive rows:
   `sdkman` — each takes `name:` (the crate/pkg/candidate) and often `requires: <toolchain>`.
   **go-install:** check the module's `go.mod` for `replace` directives — `go install path@latest`
   refuses them, so such a module needs `checkout: true` (build in a clone; `name:` = the module root)
-  plus `git` in `requires:` (`discordo`). **pip:** `pip install --user` is refused on PEP 668
+  plus `git` in `requires:` (`discordo`); a module kept in Mercurial/Fossil/Subversion adds `vcs: hg`
+  (etc.) and requires that tool's component instead (`mercurial`, `fossil`, `subversion`). **pip:** `pip install --user` is refused on PEP 668
   (externally-managed) interpreters — Debian 12+, Ubuntu 23.04+, Arch, openSUSE, Alpine 3.19+ — so
   never route a library there via pip; use the distro package (version-scoped `python313-*` on
   openSUSE) or pipx for a CLI.
@@ -249,6 +250,9 @@ components — a buildable method for people who want it. If the user wants a so
     version: { github: owner/repo  strip-v: true }  tag-prefix: "v"  requires: <toolchain>
     build: "<shell to build + install into $PREFIX/bin>" } ] }
 ```
+An upstream kept in another system says so: `vcs: hg` (or a scheme in `repo:` — `hg+https://…`,
+`svn://…/trunk`, `:pserver:…/<module>`) plus `requires: mercurial` (the driver only requires git);
+`check` warns (`vcs-requires`) when the tool's component is missing. jj and Perforce don't build.
 The binding merges into the existing core component by name (additive — doesn't replace core
 methods). Plugin changes need **re-sync + re-trust** to take effect locally (core routes.hu is live
 immediately). Source recipes with a build floor feed the `version-floors:` derivation (see the
@@ -411,8 +415,8 @@ formula (`<name>@<ver>`). When to add one and when not: §3.
   boxes too (test_privilege_drivers guards routes.hu); the same goes for a source recipe.
 - `font` — a downloadable font archive into the fonts dir + `fc-cache` (`url:`/`version:`, `scope:`;
   the driver requires fontconfig, unzip and curl).
-- `source` — build from a git checkout/archive (`repo:`/`url:`, `build:`, `tag-prefix:`; recipes live
-  in the configsys-source plugin, §5).
+- `source` — build from a checkout (git, or `vcs:` hg/fossil/svn/cvs) or an archive (`repo:`/`url:`,
+  `build:`, `tag-prefix:`; recipes live in the configsys-source plugin, §5).
 
 **Language toolchains & their module installers** (take `name:` = crate/pkg/candidate; the
 `drivers:` block already requires each one's tool — `cargo → cargo`, `go-install → go`): `cargo` `pip`
@@ -438,7 +442,7 @@ version out of a decorated/monorepo tag like `core@1.2.3`, `pick: highest` for r
 isn't the highest) | `{ url: "<page>"  regex: "<ver-capture>" }` | `{ static: "<pinned>" }` |
 `{ crates: <crate> }` | `{ pypi: <pkg> }` (+ `python:`) | `{ aur: <pkg> }` | `{ hackage: <pkg> }` |
 `{ goproxy: <module> }`. `asset` is a glob resolved against the GitHub release (no hand-templated
-URL); `$ARCH` expands (through `cpu-names:`). `tag-prefix:` is a `via: source` BINDING field (the git
+URL); `$ARCH` expands (through `cpu-names:`). `tag-prefix:` is a `via: source` BINDING field (the
 tag = prefix + version), not a `version:` key. A `static:` pin can add a binding-level `latest-check:`
 (a github or `url:`+`regex:` source) so `refresh`/`check` advise when upstream moves past the pin.
 

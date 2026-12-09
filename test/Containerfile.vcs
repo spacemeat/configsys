@@ -19,4 +19,4 @@ USER tester
 WORKDIR /home/tester/configsys
 RUN python -m venv .venv && .venv/bin/pip install -q humon packaging pytest
 
-CMD [".venv/bin/python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "test/test_vcs_backends.py", "test/test_vcs_detect.py", "test/test_vcs_merge3.py", "test/test_vcs_hg.py", "test/test_vcs_jj.py", "test/test_vcs_fossil.py", "test/test_vcs_svn.py", "test/test_vcs_cvs.py", "test/test_vcs_p4.py"]
+CMD [".venv/bin/python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "test/test_vcs_backends.py", "test/test_vcs_detect.py", "test/test_vcs_merge3.py", "test/test_vcs_hg.py", "test/test_vcs_jj.py", "test/test_vcs_fossil.py", "test/test_vcs_svn.py", "test/test_vcs_cvs.py", "test/test_vcs_p4.py", "test/test_vcs_builds.py"]

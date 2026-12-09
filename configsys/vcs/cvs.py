@@ -32,7 +32,7 @@ import shlex
 import time
 from pathlib import Path
 
-from .base import BRANCHES, Result, VcsSync, exe, run
+from .base import BRANCHES, Result, VcsSync, exe, keep_re, run
 from .held import HeldVcs, _read_file
 
 _TOKEN = 'cvs:'
@@ -392,6 +392,87 @@ class CvsSync(VcsSync):
 
     def _repo(self):
         return Cvs(self.root)
+
+    # -- upstream builds -------------------------------------------------------------------------
+
+    builds = True
+    go_builds = False
+
+    @staticmethod
+    def _sh_cvs():
+        return f'LC_ALL=C {shlex.quote(exe("cvs"))}'
+
+    @staticmethod
+    def sh_is_tree(src):
+        return f'[ -d {shlex.quote(str(src))}/CVS ]'
+
+    @staticmethod
+    def _sh_dirty(srcq, keep):
+        '''Edits, conflicts and files CVS doesn't know (not its ignored ones), as text — a dry-run
+        update (`-n`) reports them without moving anything.'''
+        return (f"$(cd {srcq} && {CvsSync._sh_cvs()} -n -q update 2>/dev/null | grep -E '^[MARC?] ' "
+                f'| grep -E -v {shlex.quote(keep_re(keep))})')
+
+    @staticmethod
+    def sh_tree_clean(src, keep):
+        srcq = shlex.quote(str(src))
+        return f'{{ [ ! -d {srcq}/CVS ] || [ -z "{CvsSync._sh_dirty(srcq, keep)}" ]; }}'
+
+    @staticmethod
+    def sh_build_acquire(src, url, ref, *, claim, cloned, adopted, keep, guard_msg, force):
+        '''(VcsSync.sh_build_acquire.) `url` is `<CVSROOT>/<module>`. A tree configsys made is
+        updated with `-C` (your edits replaced by the repository's copies) to the trunk (`-A`) or the
+        ref's tag / branch, then every file CVS doesn't track — ignored ones too — is removed but
+        `keep` (`_sh_clean`); an adopted tree gets a plain `update -d -P`. CVS can't re-point a tree
+        at another module: a tree from elsewhere is cloned afresh (`tree_moved`).'''
+        root, module = split_source(url)
+        cvs, srcq = CvsSync._sh_cvs(), shlex.quote(str(src))
+        parent, name = shlex.quote(str(Path(src).parent)), shlex.quote(Path(src).name)
+        sticky = '-A' if ref == 'HEAD' else f'-r {shlex.quote(ref)}'
+        pick = '' if ref == 'HEAD' else f'-r {shlex.quote(ref)} '
+        guard = ('' if force else
+                 f'{{ [ -z "{CvsSync._sh_dirty(srcq, keep)}" ] || {{ {guard_msg}; exit 4; }}; }} && ')
+        pristine = f'{guard}( cd {srcq} && {cvs} -q update -C -d -P {sticky} ) && {CvsSync._sh_clean(srcq, keep)}'
+        adopted_co = f'( cd {srcq} && {cvs} -q update -d -P {pick}) '
+        return (f'{claim}{{ [ -d {srcq}/CVS ] || {{ mkdir -p {parent} && ( cd {parent} && {cvs} -q '
+                f'-d {shlex.quote(root)} checkout -P -d {name} {pick}-- {shlex.quote(module)} ) && '
+                f'touch {cloned}; }}; }} && '
+                f'if [ -e {adopted} ]; then {adopted_co}; else {pristine}; fi')
+
+    @staticmethod
+    def _sh_clean(srcq, keep):
+        '''Remove every file CVS doesn't track under the tree, ignored ones too: each directory's
+        names against its `CVS/Entries` (`/<file>/…`, `D/<dir>/…`), recursing into the tracked
+        directories (CVS has no clean, and `-I !` doesn't override a directory's `.cvsignore`).
+        `keep` — configsys's own markers — and the `CVS` admin dirs stay.'''
+        return ('cfs_cvs_clean() { [ -f "$1/CVS/Entries" ] || return 1; '   # never a dir CVS doesn't keep
+                'for f in "$1"/* "$1"/.[!.]* "$1"/..?*; do '
+                '{ [ -e "$f" ] || [ -L "$f" ]; } || continue; n=${f##*/}; '
+                f'case "$n" in CVS|{keep}) continue;; esac; '
+                'if awk -F/ -v n="$n" \'($1 == "" || $1 == "D") && $2 == n { f = 1 } END { exit !f }\' '
+                '"$1/CVS/Entries"; then if [ ! -L "$f" ] && [ -d "$f/CVS" ]; then cfs_cvs_clean "$f" || return 1; fi; '
+                f'else rm -rf -- "$f" || return 1; fi; done; }}; cfs_cvs_clean {srcq}')
+
+    @staticmethod
+    def sh_temp_checkout(url, dest, ref):
+        root, module = split_source(url)
+        pick = '' if ref == 'HEAD' else f'-r {shlex.quote(ref)} '
+        return (f'cfs_d={dest} && mkdir -p "$(dirname "$cfs_d")" && ( cd "$(dirname "$cfs_d")" && '
+                f'{CvsSync._sh_cvs()} -q -d {shlex.quote(root)} checkout -P -d "$(basename "$cfs_d")" '
+                f'{pick}-- {shlex.quote(module)} )')
+
+    @staticmethod
+    def tree_moved(src, url):
+        root, module = split_source(url)
+        here = Path(src) / 'CVS'
+        try:
+            have_root = (here / 'Root').read_text().strip()
+            have_mod = (here / 'Repository').read_text().strip()
+        except OSError:
+            return False
+        if have_mod.startswith('/'):                       # an old cvs writes the full repository path
+            have_mod = have_mod[len(root.rpartition(':')[2].rstrip('/')) + 1:]
+        return have_root != root or have_mod != module
 
     def clone(self, url, env=None):
         root, module = split_source(url)

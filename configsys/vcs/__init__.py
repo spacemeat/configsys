@@ -7,7 +7,7 @@ CVS and Perforce (held changes — held.py).
 
 from .base import (DEFAULT_PREFERENCE, SYSTEMS, Vcs, VcsSync, backend_for, detect, use_preference,  # noqa: F401
                    use_tool_dirs,
-                   for_source, present, unsupported)
+                   build_refusal, for_source, present, unsupported, upstream)
 from .git import Git, GitSync  # noqa: F401
 from .hg import Hg, HgSync  # noqa: F401
 from .jj import Jj, JjSync  # noqa: F401

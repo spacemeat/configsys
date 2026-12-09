@@ -935,53 +935,53 @@ class GitSync(VcsSync):
 
     # -- shell fragments for the upstream-build drivers ---------------------------------
 
-    @staticmethod
-    def sh_checkout_clean(srcq, exclude):
-        '''A shell test: the checkout `srcq` (quoted) has no changes outside `exclude` (a pathspec
-        glob) — true too when it isn't a git checkout at all.'''
-        return (f'{{ [ ! -d {srcq}/.git ] || [ -z "$(git -C {srcq} status --porcelain '
-                f'--untracked-files=normal -- . ":(exclude){exclude}")" ]; }}')
+    builds = go_builds = True
 
     @staticmethod
-    def sh_source_acquire(srcq, repoq, refq, ref, *, claim, cloned, adopted, mine, exclude, guard_msg,
-                          force):
-        '''The source driver's git acquisition (docs in drivers/source.py): clone-or-fetch `repoq`
-        into `srcq`, then a configsys-made tree is made PRISTINE at the ref (`checkout -f`, `clean
-        -xfd` sparing our markers `mine`) unless it has local changes (refused, `guard_msg`, unless
-        `force`); an ADOPTED tree (`adopted` marker) gets a plain checkout + fast-forward, never a
-        clean. A branch follows the REMOTE: B = the remote's default branch for HEAD (configsys-made)
-        or your current branch (adopted), else the `ref:` itself when origin has such a branch; empty
-        = a tag/sha, checked out as-is.'''
-        dirty = (f'[ -z "$(git -C {srcq} status --porcelain --untracked-files=normal -- . '
-                 f'":(exclude){exclude}")" ]')
+    def sh_is_tree(src):
+        return f'[ -d {shlex.quote(str(src))}/.git ]'
+
+    @staticmethod
+    def sh_tree_clean(src, keep):
+        src = shlex.quote(str(src))
+        return (f'{{ [ ! -d {src}/.git ] || [ -z "$(git -C {src} status --porcelain '
+                f'--untracked-files=normal -- . ":(exclude){keep}")" ]; }}')
+
+    @staticmethod
+    def sh_build_acquire(src, url, ref, *, claim, cloned, adopted, keep, guard_msg, force):
+        '''(VcsSync.sh_build_acquire.) A branch follows the REMOTE: B = the remote's default branch
+        for HEAD (configsys-made) or your current branch (adopted), else the `ref:` itself when
+        origin has such a branch; empty = a tag/sha, checked out as-is. A changed `repo:` re-points
+        a configsys-made tree's origin (never your adopted one's).'''
+        src, repoq, refq, mine = shlex.quote(str(src)), shlex.quote(url), shlex.quote(ref), shlex.quote(keep)
+        dirty = (f'[ -z "$(git -C {src} status --porcelain --untracked-files=normal -- . '
+                 f'":(exclude){keep}")" ]')
         if ref == 'HEAD':
-            pick_mine = (f'B="$(git -C {srcq} symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null '
-                         f'|| {{ git -C {srcq} remote set-head origin -a >/dev/null 2>&1 && '
-                         f'git -C {srcq} symbolic-ref --short refs/remotes/origin/HEAD; }})"; B="${{B#origin/}}"; ')
-            pick_adopted = f'B="$(git -C {srcq} symbolic-ref --short HEAD 2>/dev/null)"; '
+            pick_mine = (f'B="$(git -C {src} symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null '
+                         f'|| {{ git -C {src} remote set-head origin -a >/dev/null 2>&1 && '
+                         f'git -C {src} symbolic-ref --short refs/remotes/origin/HEAD; }})"; B="${{B#origin/}}"; ')
+            pick_adopted = f'B="$(git -C {src} symbolic-ref --short HEAD 2>/dev/null)"; '
         else:
             pick_mine = pick_adopted = f'B={refq}; '
-        on_remote = f'[ -n "$B" ] && git -C {srcq} show-ref --verify --quiet "refs/remotes/origin/$B"'
-        pristine = (f'{pick_mine}if {on_remote}; then git -C {srcq} checkout -f -B "$B" "origin/$B"; '
-                    f'else git -C {srcq} checkout -f {refq}; fi && '   # -f resets tracked files (a build may patch one)
-                    f'git -C {srcq} clean -xfd -e {mine}')
-        adopted_co = (f'{pick_adopted}if {on_remote}; then git -C {srcq} checkout "$B" && '
-                      f'git -C {srcq} merge --ff-only "origin/$B"; '
-                      f'elif [ {refq} != HEAD ]; then git -C {srcq} checkout {refq}; fi')
+        on_remote = f'[ -n "$B" ] && git -C {src} show-ref --verify --quiet "refs/remotes/origin/$B"'
+        pristine = (f'{pick_mine}if {on_remote}; then git -C {src} checkout -f -B "$B" "origin/$B"; '
+                    f'else git -C {src} checkout -f {refq}; fi && '   # -f resets tracked files (a build may patch one)
+                    f'git -C {src} clean -xfd -e {mine}')
+        adopted_co = (f'{pick_adopted}if {on_remote}; then git -C {src} checkout "$B" && '
+                      f'git -C {src} merge --ff-only "origin/$B"; '
+                      f'elif [ {refq} != HEAD ]; then git -C {src} checkout {refq}; fi')
         guard = '' if force else f'{{ {dirty} || {{ {guard_msg}; exit 4; }}; }} && '
-        return (f'{claim}{{ [ -d {srcq}/.git ] || {{ git clone {repoq} {srcq} && '
+        return (f'{claim}{{ [ -d {src}/.git ] || {{ git clone {repoq} {src} && '
                 f'touch {cloned}; }}; }} && '
-                # a changed `repo:` re-points a tree configsys made (never your adopted one)
-                f'{{ [ -e {adopted} ] || git -C {srcq} remote set-url origin {repoq}; }} && '
-                f'git -C {srcq} fetch --tags --force && '
+                f'{{ [ -e {adopted} ] || git -C {src} remote set-url origin {repoq}; }} && '
+                f'git -C {src} fetch --tags --force && '
                 f'if [ -e {adopted} ]; then {adopted_co}; '
                 f'else {guard}{pristine}; fi')
 
     @staticmethod
-    def sh_temp_checkout(repoq, dest, refq):
-        '''Clone `repoq` (blobs on demand) into `dest` (a shell word) and check out `refq`.'''
-        return (f'git clone --quiet --filter=blob:none {repoq} {dest} && '
-                f'git -C {dest} checkout --quiet {refq}')
+    def sh_temp_checkout(url, dest, ref):
+        return (f'git clone --quiet --filter=blob:none {shlex.quote(url)} {dest} && '
+                f'git -C {dest} checkout --quiet {shlex.quote(ref)}')
 
     @staticmethod
     def sh_shallow_clone(urlq, dest):

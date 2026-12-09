@@ -9,7 +9,7 @@ The route `name` is the module PATH (e.g. github.com/x/y/cmd/z); the installed
 binary is its last path segment (a major-version suffix dropped: …/foo/v2 installs `foo`). A `version:` spec pins it; otherwise @latest. The
 go tool is the driver `requires: go`, satisfied by the `go` toolchain component.
 
-`checkout: true` (binding field): build from a git CHECKOUT of the module instead of
+`checkout: true` (binding field): build from a CHECKOUT of the module instead of
 `go install <pkg>@<ver>`. `go install pkg@version` refuses a module whose go.mod carries
 `replace` directives ("must not contain directives that would cause it to be interpreted
 differently than if it were the main module"); built inside its own checkout the module
@@ -18,14 +18,16 @@ IS the main module, so they apply. The version is still the proxy's (@latest, or
 (>= 1.24) stamps the main module's version from VCS, so the binary reports the same
 pseudo-version the proxy does and get_version / get_latest compare as usual. `name:`
 must be the module root (the main package at its top); `repo:` overrides the clone URL
-(default https://<name>). Needs git — give the binding `requires: git`.
+(default https://<name>), and `vcs:` (or the URL's scheme — vcs.upstream) names its system: git
+(default), hg, fossil or svn, the ones Go stamps. The tool is a requirement: give the binding
+`requires: git` (or `mercurial`, …; `check` warns when it's missing).
 '''
 
 import re
 import shlex
 
+from .. import vcs
 from ..runner import Result
-from ..vcs.git import GitSync
 from ._module import ModuleDriver
 
 _GOBIN = '~/go/bin'                       # the default GOBIN, when nothing else says (no `paths`)
@@ -150,13 +152,17 @@ class GoInstall(ModuleDriver):
         if not version:
             return Result.fail(f'{rc.comp}: no version to build — the Go module proxy lookup for '
                                f'{self._path(rc)}@latest failed (offline?)')
+        name, url = vcs.upstream(rc.fields.get('repo') or f'https://{self._path(rc)}', rc.fields.get('vcs'))
+        why = vcs.build_refusal(name, go=True)
+        if why:
+            return Result.fail(f'{rc.comp}: {why}')
+        sync = vcs.BACKENDS[name].sync_class
         version = str(version)
         m = _PSEUDO_RE.search(version)
-        ref = m.group(1) if m else ('v' + version.lstrip('v'))
-        repo = rc.fields.get('repo') or f'https://{self._path(rc)}'
+        ref = sync.go_ref(m.group(1)) if m else ('v' + version.lstrip('v'))
         checkout = '"$tmp/src"'
         cmd = (f'tmp=$(mktemp -d) || exit 1; '
-               f'{GitSync.sh_temp_checkout(shlex.quote(repo), checkout, shlex.quote(ref))} && '
+               f'{sync.sh_temp_checkout(url, checkout, ref)} && '
                f'( cd "$tmp/src" && {self.tool()} install . ); '
                f'rc=$?; rm -rf "$tmp"; exit $rc')
         return self.runner.run(cmd, capture=False)

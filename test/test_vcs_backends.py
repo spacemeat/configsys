@@ -41,8 +41,10 @@ def test_every_backend_fills_the_contract(name):
     assert issubclass(sync, base.VcsSync) and sync.vcs_class is cls
     for meth in _abstract(base.Vcs):
         assert getattr(cls, meth) is not getattr(base.Vcs, meth), f'{name}: {meth} not implemented'
-    for meth in _abstract(base.VcsSync):
+    for meth in _abstract(base.VcsSync) - (set() if sync.builds else set(base.VcsSync.BUILD_METHODS)):
         assert getattr(sync, meth) is not getattr(base.VcsSync, meth), f'{name} sync: {meth} not implemented'
+    assert sync.builds or sync.build_refusal, f'{name}: no build, and no sentence saying why'
+    assert sync.builds or not sync.go_builds
 
 
 def test_the_contract_has_both_halves():
