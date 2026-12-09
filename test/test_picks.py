@@ -176,7 +176,7 @@ def test_set_included_respects_a_local_override(tmp_path, monkeypatch):
     ctx.invalidate()
     n, label = actions.set_included(ctx, 'btop', ['boxA'], True)
     assert n == 1 and label == 'top config'                       # stayed local (the override lives there)
-    assert plugins.read_picks(str(_local_file(tmp_path))) == {'boxA': ['htop', 'btop']}
+    assert plugins.read_picks(str(_local_file(tmp_path))) == {'boxA': ['btop', 'htop']}  # written sorted
     assert plugins.read_picks(str(primary)) == {}                 # primary untouched
 
 
@@ -241,3 +241,25 @@ def test_requested_keeps_the_picks_order_across_hash_seeds(tmp_path):
     outs = {subprocess.run([sys.executable, '-c', code], cwd=root, capture_output=True, text=True,
                            env={**os.environ, 'PYTHONHASHSEED': seed}).stdout for seed in ('1', '2')}
     assert outs == {str(picks) + '\n'}
+
+
+def test_a_long_picks_list_is_sorted_and_wrapped_one_line_per_letter(tmp_path):
+    # a few hundred picks is normal: written one line per starting letter (wrapped within a letter at
+    # PICKS_WIDTH), so adding a pick changes only its own line of the diff
+    f = tmp_path / 'u.hu'
+    f.write_text('{ }\n', encoding='utf-8')
+    comps = ['zoxide', 'btop', 'bat', 'fd', 'fish'] + [f'font-{n:03d}' for n in range(30)] + ['htop']
+    plugins.set_picks(str(f), {'desk': comps, 'laptop': ['fish', 'btop']})
+    text = f.read_text()
+    body = text[text.index('desk: [') + len('desk: ['):text.index(']', text.index('desk: ['))]
+    rows = [r.strip() for r in body.strip().splitlines()]
+    assert rows[0] == 'bat  btop' and rows[-2:] == ['htop', 'zoxide']
+    assert all(len(r) <= plugins.PICKS_WIDTH for r in text.splitlines())
+    assert {r.split()[0][0] for r in rows if r.startswith('f')} == {'f'} and len(rows) > 4  # f wraps
+    assert 'laptop: [ btop  fish ]' in text                     # a short list stays on one line
+    assert sorted(plugins.read_picks(str(f))['desk']) == sorted(comps)
+
+    before = text.splitlines()
+    plugins.set_picks(str(f), {'desk': comps + ['helix'], 'laptop': ['fish', 'btop']})
+    after = f.read_text().splitlines()
+    assert len(after) == len(before) and sum(a != b for a, b in zip(before, after)) == 1

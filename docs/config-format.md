@@ -297,6 +297,11 @@ picks: {
 }
 ```
 
+When configsys writes a column (any `picks` edit, from the CLI or the TUI), it sorts the list and,
+once it no longer fits on one line, puts one starting letter per line (a long letter wraps), so
+adding or removing a pick changes one line of the file's diff. Comments inside `picks:` are not
+kept when configsys rewrites it.
+
 - `configsys picks list|add|rm [--machine M]` edits a column (default: this box's); `picks
   to-primary` moves this box's local picks into the primary plugin so they travel.
 - `configsys machine list|show|add|rm|use` manages the columns; `machine use <name>` sets this

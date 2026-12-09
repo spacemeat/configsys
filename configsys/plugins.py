@@ -1346,12 +1346,39 @@ def read_picks(config_file):
             for m, v in pk.items() if isinstance(v, (list, tuple, str))}
 
 
+PICKS_WIDTH = 100                                    # a picks line's budget, indent included
+
+
+def _pick_lines(comps, indent):
+    """One machine's picks, sorted, as the lines inside its `[ ]`: one line per starting letter,
+    wrapped within a letter at PICKS_WIDTH. Adding or removing a pick then changes only its own
+    letter's line, so a diff of a few-hundred-pick list stays readable (picks are a set; order
+    carries no meaning)."""
+    lines, cur, letter = [], '', None
+    for c in sorted(set(comps), key=lambda c: (c.lower(), c)):
+        word, first = _scalar(c), c[:1].lower()
+        if cur and (first != letter or indent + len(cur) + 2 + len(word) > PICKS_WIDTH):
+            lines.append(cur)
+            cur = ''
+        cur = f'{cur}  {word}' if cur else word
+        letter = first
+    return lines + ([cur] if cur else [])
+
+
 def _emit_picks(picks, indent):
-    pad, inner = ' ' * indent, ' ' * (indent + 4)
+    pad, inner, items = ' ' * indent, ' ' * (indent + 4), ' ' * (indent + 8)
     lines = ['picks: {']
     for m, comps in picks.items():
-        lines.append(f'{inner}{hutext.key(m)}: [ {"  ".join(_scalar(c) for c in comps)} ]' if comps
-                     else f'{inner}{hutext.key(m)}: []')
+        head = f'{inner}{hutext.key(m)}:'
+        if not comps:
+            lines.append(f'{head} []')
+            continue
+        rows = _pick_lines(comps, indent + 8)
+        flat = f'{head} [ {"  ".join(rows)} ]'
+        if len(flat) <= PICKS_WIDTH:                     # a short list stays on its one line
+            lines.append(flat)
+        else:
+            lines += [f'{head} [', *(items + r for r in rows), f'{inner}]']
     return '\n'.join(lines + [pad + '}'])
 
 

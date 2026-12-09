@@ -176,6 +176,8 @@ picks: {
 }
 .fi
 .RE
+.PP
+When configsys writes a column (any \fBpicks\fR edit, from the CLI or the TUI), it sorts the list and, once it no longer fits on one line, puts one starting letter per line (a long letter wraps), so adding or removing a pick changes one line of the file's diff. Comments inside \fBpicks:\fR are not kept when configsys rewrites it.
 .IP \(bu 2
 \fBconfigsys picks list|add|rm [--machine M]\fR edits a column (default: this box's); \fBpicks to-primary\fR moves this box's local picks into the primary plugin so they travel.
 .IP \(bu 2
