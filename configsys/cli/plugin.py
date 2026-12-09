@@ -20,11 +20,13 @@ def _fmt_conflict(kind, name, dirs):
 
 def _git_init_commit(ctx, d, msg):
     '''A new repository in `d` with everything in it committed (via the runner, so --pretend
-    prints), in the first system of `vcs-preference:` configsys drives (git by default). Non-fatal: a
-    failed commit (e.g. no identity configured) leaves the repo + files in place — reported.'''
+    prints), in the first system of `vcs-preference:` configsys drives that keeps commits locally (git
+    by default — Subversion, CVS and Perforce need a server first). Non-fatal: a failed commit (e.g.
+    no identity configured) leaves the repo + files in place — reported.'''
     from .. import vcs
     pref = primarygit._preference(ctx)
-    system = next(n for n in vcs.base.preference_order(pref) + ['git'] if n in vcs.BACKENDS)
+    system = next(n for n in vcs.base.preference_order(pref) + ['git']
+                  if n in vcs.BACKENDS and vcs.BACKENDS[n].can(vcs.base.LOCAL_COMMITS))
     cls = vcs.BACKENDS[system]
     r = cls.sync_class(d, ctx.runner).init_commit(msg)
     if r is not None and not r.ok:

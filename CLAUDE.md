@@ -231,16 +231,21 @@ the source/go-install/aur drivers splice in); `test/test_vcs_backends.py` fails 
 spelled anywhere else. `vcs.SYSTEMS` knows git/jj/hg/fossil/svn/p4/cvs by sight (markers, tool,
 component, URL schemes): a repo's system is read from its checkout (`vcs.detect`, tie-broken by the
 uniform `vcs-preference:` setting), else said by its source (`vcs.for_source`: a plugins entry's
-`vcs:`, a scheme, a git-hosted address, a local Fossil repository file); only systems with a backend
-(`vcs.BACKENDS` — git, hg, jj, fossil) are picked automatically, and an entry or checkout of another
-(svn/p4/cvs, planned — docs/todo/vcs-backends-plan.md) is `failed (…)` at sync + a `check` warning
-(`plugins.vcs_warnings`), its copy counted as work (`primarygit.local_work`). `vcs.use_preference` /
-`vcs.use_tool_dirs` (set by `Context.config`) make every lookup see the preference (a colocated jj
-checkout reads as jj everywhere) and find a tool off PATH (`System.executable`: Homebrew, `<app
-dir>/<component>`). primarygit, review.py and plugins.py are BACKEND-NEUTRAL: the primary's flows
+`vcs:`, a scheme, a git-hosted address, a local Fossil repository file); every one has a backend
+(`vcs.BACKENDS`), and a system without one (an unknown `vcs:`) is `failed (…)` at sync + a `check`
+warning (`plugins.vcs_warnings`), its copy counted as work (`primarygit.local_work`). Subversion, CVS
+and Perforce have no local commits, so their edits are HELD (`vcs/held.py`: `HeldVcs` implements the
+whole contract over held changes in `<state>/vcs-held/<plugin>/`; `plugin push` sends them in one
+server commit; the combine merges in Python and moves the checkout only once settled); Perforce makes
+a client per plugin per machine (`configsys-<plugin>-<machine>`, needs `machine:`, dropped by
+`plugins.forget_checkout` on remove). `vcs.use_preference` / `vcs.use_tool_dirs` / `vcs.use_machine`
+(set by `Context.config`) make every lookup see the preference (a colocated jj checkout reads as jj
+everywhere), find a tool off PATH (`System.executable`: Homebrew, `<app dir>/<component>`) and name a
+Perforce client. primarygit, review.py and plugins.py are BACKEND-NEUTRAL: the primary's flows
 are `Vcs` contract methods with opaque per-backend revisions, and `plugin push`'s combine is a
-`vcs.base.Combine` each backend implements (git rebase-then-merge, hg/jj/fossil a merge); jj and
-fossil tests run in `test/run-vcs-in-podman.sh` (the host skips a missing tool);
+`vcs.base.Combine` each backend implements (git rebase-then-merge, hg/jj/fossil a merge,
+svn/cvs/p4 `held.HeldCombine`); jj, fossil, cvs and p4 tests run in `test/run-vcs-in-podman.sh` (the
+host skips a missing tool);
 `.hu` files merge structurally (`humerge`: git's merge driver / hg's merge tool for that one
 command only, else settled from the three sides; `vcs.merge3` is the line merge without git); humon TEXT surgery is ONE module, `configsys/hutext.py`. Publishing (`plugin push` /
 Plugins `P`: one undoable combine, every question a `primarygit.Question`), the `primary-push`

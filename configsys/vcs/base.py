@@ -124,7 +124,7 @@ SYSTEMS = {s.name: s for s in (
     System('hg', 'Mercurial', 'hg', 'mercurial', ('.hg',)),
     System('fossil', 'Fossil', 'fossil', 'fossil', ('.fslckout', '_FOSSIL_')),
     System('svn', 'Subversion', 'svn', 'subversion', ('.svn',), ('svn://', 'svn+ssh://')),
-    System('p4', 'Perforce', 'p4', 'perforce', ('.p4config',)),
+    System('p4', 'Perforce', 'p4', 'perforce', ('.p4config',), ('p4:',)),
     System('cvs', 'CVS', 'cvs', 'cvs', ('CVS',), (':pserver:', ':ext:', ':local:', ':gserver:')),
 )}
 DEFAULT_PREFERENCE = ('git', 'jj', 'hg', 'fossil', 'svn', 'p4', 'cvs')
@@ -434,6 +434,11 @@ class Vcs:
         '''Commit exactly `paths` (repo-relative, literal). (ok, the tool's complaint).'''
         raise NotImplementedError
 
+    def prepare_write(self, path):
+        '''configsys is about to write `path` (absolute; a file or a tree) in this checkout — called by
+        `primarygit.will_write` before the write. Nothing by default; a held system without a local
+        copy of the base remembers the bytes (cvs), Perforce opens the file for edit.'''
+
     def head_signed(self):
         '''Does the current revision carry a good signature from a trusted key? False when the
         system can't tell (fail closed).'''
@@ -675,6 +680,17 @@ class VcsSync:
     def set_origin_hint(self, url):
         '''How to do `set_origin` by hand.'''
         raise NotImplementedError
+
+    @staticmethod
+    def refusal(dest):
+        '''Why this system can't make a new checkout at `dest` here (Perforce without a machine
+        name), else None.'''
+        return None
+
+    def forget(self):
+        '''The checkout at `root` is about to be deleted: undo what configsys made for it outside the
+        directory (a Perforce client). -> a result, or None.'''
+        return None
 
     @staticmethod
     def noninteractive_env():

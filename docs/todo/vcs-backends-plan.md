@@ -1,6 +1,6 @@
 # VCS backends — git behind a `Vcs` class, plus hg, fossil, jj, svn, cvs and p4
 
-> **Status: IN PROGRESS** — decisions locked 2026-12-08; phases 0 (git behind `configsys/vcs/`), 1 (detection, `vcs-preference:`, `vcs:`, jujutsu) and 2 (hg, jj, fossil — primary + plugin sync) done 2026-12-08; phases 3–6 not started.
+> **Status: IN PROGRESS** — decisions locked 2026-12-08; phases 0 (git behind `configsys/vcs/`), 1 (detection, `vcs-preference:`, `vcs:`, jujutsu), 2 (hg, jj, fossil — primary + plugin sync) and 3 (held changes; svn, cvs, p4) done 2026-12-08/09; phases 4–6 not started.
 
 ## Goal
 
@@ -210,8 +210,42 @@ and plugins don't break.
    signed` refuses them — fail closed). Tests: test/test_vcs_{hg,jj,fossil,merge3}.py (the same
    primary scenarios per backend); hg runs on the host, jj and fossil in `test/run-vcs-in-podman.sh`
    (Arch's packages: hg 7.2, jj 0.48, fossil 2.28; the host suite skips a tool it lacks).
-3. **Held changes + centralized backends:** `held.py`, then svn, cvs (decision 7's depth), p4
+3. **Held changes + centralized backends:** *(done)* `held.py`, then svn, cvs (decision 7's depth), p4
    (client management, `prepare_write`, pending changelist).
+   *As built:* `vcs/held.py` — `HeldStore` (`<state>/vcs-held/<name>/`: `changes.json`, `blobs/<sha256>`,
+   `remote.json` = what the last fetch learned, `combine.json` = the last combine until pushed) and
+   `HeldVcs`, which implements the WHOLE `Vcs` contract over held changes so primarygit / review /
+   plugins needed no held-specific branch: a held change is a revision `held-N` on top of the base
+   (the server revision the checkout sits at), `dirty()` = files that differ from what is held (else
+   from the base), `commit_paths` records before/after bytes, `push` = one `_publish` of every
+   outgoing path (a held file you edited again is sent as held, then your edit put back), `drop_head`
+   = the newest held change's files back (three-way over anything since), `revert` =
+   `revert_by_merge` (a pushed svn/p4 revision too — held as `Undo: …`). The combine is NOT the tool's
+   update-with-conflicts: `HeldCombine` merges each file both sides changed in Python (humerge for
+   `.hu`, merge3 otherwise; markers written for an edit by hand), asks the rest, and only `finish`
+   clears the settled files, `_update_to`s the tip and writes the results — a Stop changes nothing.
+   "Don't push" after a combine: `head()` carries `~c` while `combine.json` exists, so primarygit's
+   `reset_keep` runs `_uncombine` (back to the old base, the held bytes restored) — CVS can't move an
+   update back and says so (`_can_take_back`; primarygit omits the hand-hint when a backend has none).
+   Backends supply primitives only (`_base`, `_modified`, `_base_show`, `_rev_show`, `_remote_fetch`,
+   `_pristine`/`_clear`, `_update_to`, `_publish`, `_forget`). `vcs/svn.py` (`--xml`, `r<N>`, the
+   pristine copy for the base, `svn add --parents`/`rm` then one `commit --depth empty`, the standard
+   layout gives `ref:` its meaning, `dir_name` drops `trunk`). `vcs/cvs.py` (`CVS/Entries` mtimes
+   for what changed, `cvs:<digest>` as the revision, a base copy kept by `prepare_write` — now called
+   from `will_write` for every backend, `Vcs.prepare_write` no-op by default — dry-run update for the
+   tip, ↓ counts files; no server history: `plugin log` lists held changes, a pushed change isn't
+   undoable). `vcs/p4.py` (`-G` reads, `-s` writes, `p4:<port>//depot/path` sources, the client
+   `configsys-<plugin>-<machine>` made by `P4Sync.clone` with `allwrite` + `Host:`, recorded in the
+   checkout's `.p4config`; `refusal` while `machine:` is unset; held files opened into ONE numbered
+   changelist at push — `reconcile` over the recorded paths only — rather than while held; `forget`
+   drops a client configsys made, via `plugins.forget_checkout` before `plugin remove` deletes a
+   checkout; held dirs follow a retargeted clone, `held.move_held`). Also: `plugin init` picks the
+   first preferred system with LOCAL_COMMITS; a VCS-named source is never a local path
+   (`plugins._local_source_path`), and `svn+file:` / `:local:` sources count as this machine's;
+   `latest_ref` accepts an svn source's `trunk`. Tests: test/test_vcs_{svn,cvs,p4}.py — svn on the
+   host; cvs (Arch's 1.11.23) and p4 (Perforce's r24.2 p4 + p4d, a server per test over an `rsh:`
+   port) in `test/run-vcs-in-podman.sh`; test_vcs_detect's "undriven" cases now remove svn's backend
+   (every known system has one).
 4. **Upstream builds:** `vcs:` on source and go-install bindings (+ the `requires:` lint), using the
    fetch half.
 5. **ABI freeze:** `register_vcs`, the `Vcs` docstring's frozen list, `test_abi_surface`,

@@ -1665,6 +1665,7 @@ def plugin_add(ctx, source, ref=None, *, local=False, pin=False, replace=False, 
     sync_results). `vcs_name` records the source's version-control system (`vcs:`) when the source
     alone doesn't say.'''
     import shutil
+    from .vcs.held import move_held
     pretend = bool(getattr(ctx.runner, 'pretend', False))
     if vcs_name and vcs_name not in vcs.SYSTEMS:
         return False, vcs.unsupported(vcs_name), []
@@ -1716,10 +1717,14 @@ def plugin_add(ctx, source, ref=None, *, local=False, pin=False, replace=False, 
         if backup.exists():
             if primarygit.local_work(backup):
                 import time as _time
-                backup.rename(backup.with_name(f'{pdir.name}.replaced-{_time.strftime("%Y%m%d-%H%M%S")}-old'))
+                old = backup.with_name(f'{pdir.name}.replaced-{_time.strftime("%Y%m%d-%H%M%S")}-old')
+                backup.rename(old)
+                move_held(backup, old)
             else:
+                plugins.forget_checkout(ctx.runner, backup, outside=False)
                 shutil.rmtree(backup)
         pdir.rename(backup)                              # clear the dir so the new source clones clean
+        move_held(pdir, backup)                          # its held changes (svn/cvs/p4) go along
         moved = True
 
     results = plugin_sync(ctx, [{'source': source, 'ref': sync_ref,
@@ -1727,8 +1732,10 @@ def plugin_add(ctx, source, ref=None, *, local=False, pin=False, replace=False, 
     if not results or not plugins.sync_succeeded(results[0][1]):
         if moved:                                        # restore the old synced dir; decls untouched
             if pdir.exists():
+                plugins.forget_checkout(ctx.runner, pdir, outside=False)
                 shutil.rmtree(pdir)
             backup.rename(pdir)
+            move_held(backup, pdir)
         return False, f'could not sync {source} — nothing changed {plugins.source_hint(source)}', results
     kept_note = ''
     if moved and backup.exists():                        # new source synced OK -> discard the backup
@@ -1736,8 +1743,10 @@ def plugin_add(ctx, source, ref=None, *, local=False, pin=False, replace=False, 
             import time as _time
             keep = pdir.with_name(f'{pdir.name}.replaced-{_time.strftime("%Y%m%d-%H%M%S")}')
             backup.rename(keep)
+            move_held(backup, keep)
             kept_note = (f'\nkept the old copy at {keep} — it held ' + '; '.join(kept_lost))
         else:
+            plugins.forget_checkout(ctx.runner, backup, outside=False)
             shutil.rmtree(backup)
 
     if pretend:                                      # a dry run declares nothing (no config writes)
@@ -1834,6 +1843,7 @@ def plugin_remove(ctx, ident, *, keep_dir=False, force=False):
                       + ('' if keep_dir else ' and delete its synced dir'))
     plugins.set_declared(cfg_file, [d for d in cur if d is not target])
     if pdir.exists() and not ctx.runner.pretend and not keep_dir:
+        plugins.forget_checkout(ctx.runner, pdir)      # held changes, a Perforce client configsys made
         shutil.rmtree(pdir)
     ctx.invalidate()
     where = ('' if str(cfg_file) == str(ctx.paths.user_config_file)

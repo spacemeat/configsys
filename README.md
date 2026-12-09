@@ -978,6 +978,7 @@ edit that file, not this section -->
 - **facet** — A detected machine trait beyond the OS — CPU, GPU, and so on — usable in `when:` (`cpu: x86_64`). *See also:* **when**.
 - **glue** (`via: glue`) — A small shipped shell snippet that wires a tool into your shells (PATH, aliases, init hooks), installed into each shell's `conf.d`. Distinct from dotfiles: glue is shipped, not captured. *See also:* **dotfiles**, **shell-glue**.
 - **golden** (test/routing_golden.json) — A frozen snapshot of how every component resolves on 24 reference machines; a test fails if routing changes unexpectedly.
+- **held-change** — An edit configsys made to a primary kept in Subversion, CVS or Perforce — systems where committing publishes — recorded on this machine (the files, what they were before and after, the message) instead of committed, until `plugin push` sends every held change in one commit. *See also:* **primary-plugin**.
 - **install-dirs** (`dirs:`) — Where user-space installs land — the `user`, `system`, `app`, `sdk` and `src` directories; set in your config (environment variables override). *See also:* **scope**.
 - **install-overlay** (`install-overlay:`) — The Profiles screen's installed-state layer (an installed column, underlines, orphan colors); `O` toggles it. *See also:* **orphan**.
 - **issues** — The diagnostics list — the TUI `!` page, `configsys check`, and the end of `configsys inspect`: config warnings, picks that can't route, routing statuses, scope drift, version-floor advisories. *See also:* **routing-status**.

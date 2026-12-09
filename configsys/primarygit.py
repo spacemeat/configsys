@@ -176,6 +176,7 @@ def will_write(path):
             snap.before = dirty
         if any(_under(rel, r) for r in snap.recorded):
             return                                     # already recorded (or inside a recorded tree)
+        snap.backend(snap.root).prepare_write(snap.root / rel if rel else snap.root)
         snap.recorded.add(rel)
         for p in snap.before:
             if _under(p, rel) and p not in snap.hashes:
@@ -991,9 +992,10 @@ class _PushSession:
             return _settle_aside(self.repo, name, self.aside, keep_theirs=False) + [
                 f'{name}: not pushed — your changes stay committed here, and what your other machines '
                 f'pushed was not combined in (`configsys plugin push` combines it again).']
+        hint = self.repo.reset_hint(self.head)
         return _settle_aside(self.repo, name, self.aside, keep_theirs=True) + [
             f'{name}: not pushed — but what your other machines pushed is combined in here (putting it '
-            f'back failed: {_printable(_err(back))}); {self.repo.reset_hint(self.head)} takes it back.']
+            f'back failed: {_printable(_err(back))})' + (f'; {hint} takes it back.' if hint else '.')]
 
 
 # -- seeing and undoing configsys's own commits (review-2026-11 G2: `plugin log` / `plugin undo`, Plugins `H`) --

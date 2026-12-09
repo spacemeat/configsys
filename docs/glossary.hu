@@ -385,6 +385,10 @@
             def: "Making a declared plugin your primary plugin (TUI Plugins `b`); unbless clears it."
             see: [ primary-plugin ]
         }
+        held-change: {
+            def: "An edit configsys made to a primary kept in Subversion, CVS or Perforce — systems where committing publishes — recorded on this machine (the files, what they were before and after, the message) instead of committed, until `plugin push` sends every held change in one commit."
+            see: [ primary-plugin ]
+        }
         staged-glue: {
             short: "`configsys glue staged`"
             def: "Shell startup lines an installer tried to add, reverted by the shell-writes guard and held, inactive, on this machine until you activate them (they become your user glue) or discard them. Not the same as a staged TUI operation."

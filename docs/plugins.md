@@ -137,7 +137,11 @@ A `github:`/`gitlab:` source contains a colon, so **quote it** in a `.hu` file.
 **Sources.** `github:owner/repo` and `gitlab:owner/repo` expand to https clone URLs. Any git URL,
 an ssh source (`git@host:owner/repo.git`), a `file:` URL, or a local path works too. A local source
 must be a repository (git, Mercurial or Jujutsu — or a Fossil repository file): configsys clones it,
-so `sync` picks up what you have *committed* there.
+so `sync` picks up what you have *committed* there. A Subversion source is its URL
+(`svn://host/repos/conf/trunk`, `svn+https://host/repos/conf/trunk`), a CVS source is its root and
+module (`:pserver:anon@host:/cvsroot/conf`), and a Perforce source is `p4:` + its server + its depot
+path (`p4:ssl:perforce.example.com:1666//depot/conf`); the plugin is named for the repository, not
+for `trunk`.
 A local path is saved as an absolute path when you add it.
 
 **Version control.** Each plugin's version-control system is read from its synced copy (`.git`,
@@ -148,16 +152,20 @@ file), or a git-hosted address (`github:`, `gitlab:`, `git@…`, `….git`), whi
 when you prefer it — jj clones a git remote and keeps a `.git` beside its `.jj`). Anything else goes
 to the first system in `vcs-preference` (default `[ git jj hg fossil svn p4 cvs ]`), which also
 decides who drives a copy holding two at once (a jj repository with a `.git`). configsys drives git,
-Mercurial (`hg`), Jujutsu (`jj`) and Fossil; the automatic choices only pick one of those. A source or
-synced copy of another system (Subversion, CVS, Perforce — planned, docs/todo/vcs-backends-plan.md)
-is reported (`failed (configsys can't drive Subversion repositories yet)`, and a `check` warning),
-never half-synced, and its copy counts as work that `plugin remove` won't delete without `--force`.
+Mercurial (`hg`), Jujutsu (`jj`), Fossil, Subversion (`svn`), CVS and Perforce (`p4`). A `vcs:` naming
+a system configsys doesn't know is reported (`failed (…)`, and a `check` warning), never
+half-synced. Perforce makes one client per plugin per machine, named for both
+(`configsys-<plugin>-<machine>`), so it needs this machine's name first (`configsys machine use
+<name>`); `plugin remove` deletes a client configsys made.
 The tool needn't be a configsys component: configsys uses the one on your PATH, else one configsys
 installed where PATH doesn't reach (Homebrew's prefix, a release tarball under your app dir); a
 missing tool is named with the component that installs it (`configsys install mercurial`).
 
 **Refs.** `ref:` is a tag, commit, or branch. A tag or commit checks out exactly that; a branch
-fast-forwards to the remote's tip on each sync; no `ref:` follows the remote's default branch.
+fast-forwards to the remote's tip on each sync; no `ref:` follows the remote's default branch. In
+Subversion a ref names a tag or branch beside the source's `trunk` (`…/tags/v1`, `…/branches/x`) or a
+revision (`r123`); in CVS a tag or branch tag (no ref = the trunk, `HEAD`); in Perforce a label or a
+change (`@123`).
 For a plugin that ships code, pin a tag or commit — trust re-arms on any content change anyway
 (§6). A source or `ref:` that starts with `-` would reach git as an option, so such an entry is
 dropped.
@@ -693,16 +701,19 @@ an SSH key listed in `gpg.ssh.allowedSignersFile`. `plugin sync` leaves the prim
 says which commits aren't signed; `plugin bless` on a new machine doesn't clone a primary whose
 newest commit isn't signed; `plugin push` doesn't combine with unsigned commits. The setting is read
 only from your top config, so a commit pushed to the primary can't switch it off. Only git's
-signatures are checked: a primary kept in Mercurial, Jujutsu or Fossil is refused under `signed`
-(nothing is taken in that configsys can't vouch for).
+signatures are checked: a primary kept in any other system is refused under `signed` (nothing is
+taken in that configsys can't vouch for).
 
 **Seeing and undoing configsys's changes.** `configsys plugin log` (or `H` on the Plugins screen)
 lists the primary's recent commits, marking the ones configsys made (`*`) and the ones not pushed yet
 (`↑`). `configsys plugin undo` (or "Undo" at the top of `H`'s list) takes back the newest change
 configsys made: if it was never pushed and nothing came after it, it is dropped (your uncommitted
 edits stay, and the tool can still bring it back: `git reflog`, hg's backup bundle under
-`.hg/strip-backup/`, `jj op log`, Fossil's graveyard — the message names which); otherwise a new commit, `Undo: <what it
-did>`, reverses it — itself a configsys change, so a second undo redoes it. Your own commits are never
+`.hg/strip-backup/`, `jj op log`, Fossil's graveyard — the message names which; in Subversion, CVS
+and Perforce an unpushed change is a held change, and its files simply go back as they were before
+it); otherwise a new commit, `Undo: <what it did>`, reverses it — itself a configsys change, so a
+second undo redoes it (held, in Subversion and Perforce, until you push; CVS keeps no history to take
+a pushed change back from). Your own commits are never
 undone, and an undo is refused while you have uncommitted edits to the files it would change. Before
 it takes back a change that added files, it saves them under `<state>/undo/<commit>/`; and when the
 change was made on another of your machines, the confirmation says so.
@@ -821,6 +832,20 @@ inside the checkout (`.configsys.fossil`) with autosync off, so nothing reaches 
 push. Your uncommitted edits wait in hg's shelf / jj's working-copy commit / Fossil's stash while a
 combine runs, and come back after.
 
+**Kept in Subversion, CVS or Perforce.** These systems have no local commits — committing sends it to
+the server — so configsys *holds* each change instead: the files it wrote, what they were before and
+after, and its message, kept under `<state>/vcs-held/<plugin>/` (outside the checkout). Nothing
+leaves the machine before `plugin push`, which sends every held change in ONE server commit whose
+message lists each (on Perforce, one numbered changelist; the files are opened with `p4 reconcile`
+over exactly the recorded paths). The ↑ count counts held changes; `plugin log` lists them first
+(`held-1`, `held-2`, … — then, in Subversion and Perforce, the server's history); your own edits stay
+yours, as everywhere. When another machine pushed first, each file both sides changed is combined
+from its three versions (`.hu` key by key) and asked about where they overlap; only once all is
+settled does the checkout move to the server's newest revision. "Don't push" afterwards moves it back
+(Subversion, Perforce; a CVS update only goes forward, so it stays and says so). Held changes count as
+work: `plugin remove` keeps a checkout holding any unless you pass `--force`. A machine reinstall that
+loses the state dir loses them — push before.
+
 **Where edits go.** Each machine setting is either uniform (belongs in the primary, same on every
 machine) or machine-local (belongs in this machine's config). configsys writes each edit to the
 right place, and `configsys config move` (TUI Config screen `m`) carries a setting across. A new
@@ -837,7 +862,8 @@ hash) and its manifest has no explicit `data:` list (a new file would be ignored
 ### 8a. How it is built (for contributors)
 
 The primary's version-control work is `configsys/primarygit.py`, backend-neutral: it drives the
-checkout's backend from `configsys/vcs/` (`primarygit._open` → `Git`, `Hg`, `Jj` or `Fossil`); its `.hu`
+checkout's backend from `configsys/vcs/` (`primarygit._open` → `Git`, `Hg`, `Jj`, `Fossil`, `Svn`,
+`Cvs` or `P4`); its `.hu`
 merge is `configsys/humerge.py`; the
 humon text surgery both share with `plugins.set_section` and troveio (the comment- and string-aware
 scanner with humon's three quote styles and no escapes, scalar quoting, the one-line emitter) is
@@ -854,6 +880,23 @@ scanner with humon's three quote styles and no escapes, scalar quoting, the one-
   sql --readonly` with every column hex-encoded. Revisions are opaque strings in each backend's own
   vocabulary (`origin/main`, a revset, `<bookmark>@origin`, `@remote:trunk`); the contract methods
   and their hint methods (the tool's own commands for doing a step by hand) are listed on `Vcs`.
+- **Held changes** (`vcs/held.py`) are how Subversion, CVS and Perforce meet the same contract:
+  `HeldVcs.commit_paths` records a held change (`HeldStore`: `changes.json` + `blobs/<sha256>` in
+  `<state>/vcs-held/<name>/`, `held_dir`), and every contract method reads the held changes as
+  revisions (`held-N`) on top of the server revision the checkout sits at (`r42`, `@42`, CVS's
+  `cvs:<digest of CVS/Entries>`). A backend supplies only primitives: `_base`, `_modified`,
+  `_base_show`, `_rev_show`, `_remote_fetch` (`fetch` keeps what it learned in `remote.json`),
+  `_pristine` / `_clear`, `_update_to`, `_publish`. `HeldCombine` merges in Python (`humerge` for
+  `.hu`, `vcs.merge3` otherwise) and touches the checkout only in `finish` (clear the settled files,
+  `_update_to` the tip, write the results); `combine.json` lets `reset_keep` take it back (`head()`
+  carries `~c` meanwhile). svn (`vcs.svn`): `--xml`, `LC_ALL=C`, a trailing `@` on every name. cvs
+  (`vcs.cvs`): reads `CVS/Entries` for what changed (mtime against the checkout time), keeps a base
+  copy of each file before configsys first writes it (`prepare_write`, called by `will_write`). p4
+  (`vcs.p4`): `-G` (marshal) to read, `-s` to write (p4 exits 0 after refusals), the client named in
+  the checkout's `.p4config`, made by `P4Sync.clone` and dropped by `forget` (`plugins.forget_checkout`,
+  before `plugin remove` deletes a checkout); `P4Sync.refusal` stops a clone while the machine has no
+  name. Their tests: `test/test_vcs_{svn,cvs,p4}.py` (svn on the host; cvs and p4 — a `p4d` spawned
+  over an `rsh:` port — in `test/run-vcs-in-podman.sh`).
 - **The write journal.** `snapshot()` opens a bracket around each CLI command and each TUI action
   (no git yet). Every configsys writer into the primary calls `primarygit.will_write(path)` BEFORE
   writing — `plugins.set_section` / `remove_sections` / `scaffold_primary`,
@@ -933,8 +976,8 @@ Plugins screen, `a` with a local path does the same.
 
 ## 10. Not supported yet
 
-- **Version-control systems other than git** for syncing or for your primary (hg, fossil, jj, svn,
-  cvs, p4 — known by sight, reported, not driven yet; see "Version control" in §4).
+- **Version-control systems beyond the seven configsys drives** (Breezy/bzr, Pijul, darcs): a later
+  plugin-registered backend (docs/todo/vcs-backends-plan.md).
 - **Signature verification** of plugins other than your primary (your primary has
   `primary-verify: signed`, §8). For any other plugin, the `sha256:` content pin is the practical
   form for now.

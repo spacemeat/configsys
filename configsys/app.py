@@ -426,6 +426,7 @@ class Context:
             from . import vcs                          # who drives a checkout holding two systems
             vcs.use_preference(self._config.vcs_preference())
             vcs.use_tool_dirs(self.paths.home, self.paths.dir_var('CONFIGSYS_APP_DIR'))
+            vcs.use_machine(self._config.configured_machine())   # a Perforce client's name
         return self._config
 
     def invalidate(self):

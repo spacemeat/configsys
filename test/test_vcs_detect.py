@@ -1,9 +1,9 @@
 '''Which version-control system a repo uses (docs/todo/vcs-backends-plan.md phase 1, decisions 4, 5
 and 11): read from the checkout, settled by `vcs-preference:` when it holds two, said by the source
 (`vcs:`, a scheme, a local path's checkout, a git-hosted address) before a first clone — and the
-plain refusals for a system no backend drives yet: a Subversion plugin is reported, never half-synced;
-its copy counts as work nobody may delete; `check` says so; `set-source` to another system
-re-clones.'''
+plain refusals for a system no backend drives (every known one has a backend now, so these take
+Subversion's away — `undriven`): its plugin is reported, never half-synced; its copy counts as work
+nobody may delete; `check` says so; `set-source` to another system re-clones.'''
 
 import shutil
 import subprocess
@@ -17,6 +17,12 @@ from configsys.vcs import base
 
 needs_git = [pytest.mark.skipif(shutil.which('git') is None, reason='git not available'),
              pytest.mark.real_runner]
+
+
+@pytest.fixture
+def undriven(monkeypatch):
+    '''Subversion as a system no backend drives (as one a plugin backend would add, not registered).'''
+    monkeypatch.delitem(vcs.BACKENDS, 'svn')
 
 
 def _git(cwd, *a):
@@ -53,7 +59,7 @@ def test_a_colocated_jj_repo_is_driven_by_the_preferred_system(tmp_path):
         vcs.use_preference(None)
 
 
-def test_an_svn_checkout_is_known_but_has_no_backend(tmp_path):
+def test_an_svn_checkout_is_known_but_has_no_backend(tmp_path, undriven):
     (tmp_path / '.svn').mkdir()
     assert vcs.detect(tmp_path) == 'svn' and vcs.backend_for(tmp_path) is None
     assert vcs.unsupported('svn') == "configsys can't drive Subversion repositories yet"
@@ -73,7 +79,7 @@ def test_an_svn_checkout_is_known_but_has_no_backend(tmp_path):
     ('git@host:me/p.git', None, None, ('git', 'git-hosted')),
     ('https://example.org/x.git', None, None, ('git', 'git-hosted')),
     ('https://example.org/x', None, None, ('git', 'preference')),
-    ('https://example.org/x', None, ['svn', 'git'], ('git', 'preference')),   # svn not driven yet
+    ('https://example.org/x', None, ['svn', 'git'], ('svn', 'preference')),
     ('https://example.org/x', None, ['hg', 'git'], ('hg', 'preference')),
     ('github:me/p', None, ['jj', 'git'], ('jj', 'git-hosted')),              # jj speaks git
     ('hg+https://example.org/x', None, None, ('hg', 'scheme')),
@@ -112,7 +118,7 @@ def test_preference_order_fills_in_the_rest():
 
 # -- sync refuses what it can't drive, before running anything ------------------------------------
 
-def test_sync_reports_an_svn_source_and_runs_nothing(tmp_path):
+def test_sync_reports_an_svn_source_and_runs_nothing(tmp_path, undriven):
     r = Runner(pretend=True)
     out = plugins.sync(r, tmp_path / 'plugins', [{'source': 'svn://example.org/thing', 'ref': None}])
     assert out == [('thing', "failed (configsys can't drive Subversion repositories yet)")]
@@ -128,7 +134,7 @@ def test_sync_says_how_to_get_a_missing_git(tmp_path, monkeypatch):
     assert r.calls == []
 
 
-def test_an_existing_svn_copy_is_never_synced_as_git(tmp_path):
+def test_an_existing_svn_copy_is_never_synced_as_git(tmp_path, undriven):
     (tmp_path / 'plugins' / 'p' / '.svn').mkdir(parents=True)
     r = Runner(pretend=True)
     out = plugins.sync(r, tmp_path / 'plugins', [{'source': 'github:me/p', 'ref': None}])
@@ -147,7 +153,7 @@ def test_the_vcs_field_round_trips_through_the_config(tmp_path):
 
 # -- check, local work, the setting ---------------------------------------------------------------
 
-def test_check_lines_for_plugins_version_control(tmp_path):
+def test_check_lines_for_plugins_version_control(tmp_path, undriven):
     pdir = tmp_path / 'plugins'
     (pdir / 'a' / '.git').mkdir(parents=True)
     (pdir / 'b' / '.svn').mkdir(parents=True)
@@ -165,7 +171,7 @@ def test_check_lines_for_plugins_version_control(tmp_path):
     assert len(lines) == 4
 
 
-def test_a_copy_configsys_cant_inspect_counts_as_work(tmp_path):
+def test_a_copy_configsys_cant_inspect_counts_as_work(tmp_path, undriven):
     (tmp_path / '.svn').mkdir()
     assert primarygit.local_work(tmp_path) == [
         "it is a Subversion checkout configsys can't inspect yet, so whatever it holds counts as work"]

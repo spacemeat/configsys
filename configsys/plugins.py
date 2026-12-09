@@ -266,13 +266,20 @@ def dir_name(source):
     '''Plugin directory basename: strip a leading `scheme:` prefix (github:, gitlab:, or a
     plugin transport's scheme — but not a `scheme://` URL), then the last path segment minus
     any .git. So `github:a/b` -> b, `tarball:pkg/x` -> x, `https://h/r.git` -> r, `/a/b` -> b.
+    Subversion's standard layout names the repository above it: `svn://h/r/trunk` -> r (and, for a
+    source that names svn, `…/r/branches/b` / `…/r/tags/t` -> r).
 
     SECURITY: the result names an on-disk dir under plugins_dir and is the trust-store key, so it
     must be a single safe segment. A source that yields `.`, `..`, an empty string, or anything
     outside `[A-Za-z0-9._-]` (a path-traversal attempt — reachable via a plugin's transitive
     `plugins:` list) is replaced with a hashed `plugin-<8hex>` name that can never escape the dir.'''
     tail = _SCHEME_RE.sub('', source, count=1)
-    name = tail.rstrip('/').split('/')[-1]
+    parts = tail.rstrip('/').split('/')
+    if len(parts) > 1 and parts[-1] == 'trunk' and not source.startswith(('github:', 'gitlab:')):
+        parts = parts[:-1]                           # Subversion's layout: `…/<repo>/trunk` is <repo>
+    elif len(parts) > 2 and parts[-2] in ('branches', 'tags') and vcs.SYSTEMS['svn'].names(source):
+        parts = parts[:-2]                           # …/<repo>/branches/<b>, …/<repo>/tags/<t>
+    name = parts[-1]
     if name.endswith('.git'):
         name = name[:-4]
     if not _SAFE_DIR_RE.match(name):
@@ -1606,6 +1613,22 @@ def _sync_half(runner, dest, system=None):
     return cls.sync_class(dest, runner)
 
 
+def forget_checkout(runner, dest, *, outside=True):
+    '''The checkout at `dest` is about to be deleted: its held changes go (vcs/held.py), and — unless
+    `outside` is False (a retarget, whose new checkout reuses them) — what its system keeps for it
+    outside the directory (a Perforce client configsys made). Under --pretend nothing changes.'''
+    if getattr(runner, 'pretend', False) or not Path(dest).exists():
+        return
+    from .vcs.held import drop_held
+    system = vcs.detect(dest)
+    if outside and system in vcs.BACKENDS:
+        try:
+            vcs.BACKENDS[system].sync_class(dest, runner).forget()
+        except Exception:                              # noqa: BLE001 — best-effort: the dir still goes
+            pass
+    drop_held(dest)
+
+
 def _git_checkout(runner, dest, ref, *, follow_default=False):
     '''Put the checkout at `ref` as it is on the remote now (its backend's VcsSync.checkout — git: a
     branch attached and fast-forwarded, a tag/commit detached; local work never overwritten). Returns
@@ -1699,6 +1722,8 @@ def _local_source_path(source):
     plugin whose source IS its own on-disk dir — the `plugin init` local-authoring model.'''
     if not source or source.startswith('git@'):
         return None
+    if any(s.names(source) for s in vcs.SYSTEMS.values()):
+        return None                                  # a CVS root (`:local:/srv/cvs/x`), `svn://…`, …
     if source.startswith('file:'):
         return Path(_file_scheme_path(source))
     if '://' in source:
@@ -1713,9 +1738,13 @@ def is_local_source(source):
     '''True for a local-path source as you'd type it (`/…`, `~…`, `./…`, `../…`, `file:…`, or a
     directory that exists here): it names a directory on THIS machine, so `plugin add` (CLI and the
     TUI's `a`) declares it in the top config rather than your primary, which would carry it to
-    machines where it doesn't exist (review G3).'''
+    machines where it doesn't exist (review G3). So is a repository on this machine named for its
+    system (`svn+file:///…`, a CVS `:local:` root).'''
     s = str(source or '')
-    return s.startswith(('/', '~', '.', 'file:')) or os.path.isdir(os.path.expanduser(s))
+    head, plus, rest = s.partition('+')
+    if plus and head in vcs.SYSTEMS and rest.startswith('file:'):
+        return True
+    return s.startswith(('/', '~', '.', 'file:', ':local:')) or os.path.isdir(os.path.expanduser(s))
 
 
 def abs_local_source(source):
@@ -1862,7 +1891,7 @@ def latest_ref(runner, source, dest=None):
     read-only `ls-remote`; a system that can't list a remote's refs reads them from the synced copy
     at `dest` after pulling into it): the highest semver-style tag (`v?X.Y.Z`, stable only —
     pre-release/suffixed tags are ignored), else the default branch (`main`, or `master` if there is
-    no `main`; Mercurial's `default`). Returns (ref, kind) with kind 'tag'|'branch', or (None, None)
+    no `main`; Mercurial's `default`; a Subversion source's `trunk`). Returns (ref, kind) with kind 'tag'|'branch', or (None, None)
     if the remote can't be read or offers neither. Non-interactive, so a bad/private/offline source
     fails fast instead of prompting.'''
     system = source_vcs({'source': source}, dest)[0]
@@ -1873,7 +1902,7 @@ def latest_ref(runner, source, dest=None):
     if vers:
         return max(vers, key=_version_key), 'tag'
     names = sync.remote_branches(url, env=genv) or set()
-    for branch in ('main', 'master', 'default'):
+    for branch in ('main', 'master', 'default') + (('trunk',) if system == 'svn' else ()):
         if branch in names:
             return branch, 'branch'
     return None, None
@@ -2008,7 +2037,7 @@ def vcs_refusal(decl, dest, preference=None):
     why = vcs.unsupported(name)
     if why:
         return why
-    return vcs.SYSTEMS[name].missing()
+    return vcs.SYSTEMS[name].missing() or vcs.BACKENDS[name].sync_class.refusal(Path(dest))
 
 
 def vcs_warnings(plugins_dir, decls, preference=None):
