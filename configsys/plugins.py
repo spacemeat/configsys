@@ -1301,7 +1301,7 @@ def set_pins(config_file, pins):
     '''Rewrite the `pins:` node of a config/plugin .hu file in place (preserving comments and the
     rest), or remove the node entirely when `pins` is empty. The surgical write-back the pin CLI
     and the TUI method picker share.'''
-    _write_top(config_file, 'pins', pins, lambda indent: _emit_map('pins', pins, indent))
+    _write_top(config_file, 'pins', pins, lambda indent: _emit_map_packed('pins', pins, indent))
 
 
 def read_dispositions(config_file):
@@ -1313,10 +1313,8 @@ def read_dispositions(config_file):
 
 def _emit_map_packed(section, m, indent):
     """A scalar map with several `key: value` pairs per line, sorted, one starting letter per line
-    (hutext.map_rows) — a big `dispositions:` after a triage pass stays compact AND diffs by row."""
-    inner = ' ' * (indent + 4)
-    rows = [inner + r for r in hutext.map_rows(m, indent + 4)]
-    return '\n'.join([f'{section}: {{'] + rows + [' ' * indent + '}'])
+    (hutext.packed_map) — a big `dispositions:` / `pins:` stays compact AND diffs by row."""
+    return f'{section}: ' + hutext.packed_map(m, indent)
 
 
 def set_dispositions(config_file, disp):

@@ -291,9 +291,11 @@ one row per line under its key:
 - a list whose order means nothing — a `picks:` column, `disabled-drivers`, `orphans-ignore`,
   `installer-shell-writes-allow`, the `uninstall:` queue — is written **sorted, one starting letter
   per row** (a letter with many names wraps onto more rows), so adding or removing a name changes
-  only its own row; `dispositions:` is written the same way, several `name: state` pairs per row;
+  only its own row; `pins:` and `dispositions:` are written the same way, several `name: value`
+  pairs per row;
 - a list whose order is meaning — `driver-preference`, `vcs-preference`, a theme gradient — keeps
-  your order and only wraps.
+  your order and only wraps. The `plugins:` list is one of these (its order is layer precedence: a
+  later plugin wins a conflict), one entry per line.
 
 configsys rewrites a section it edits as a whole, so a comment *inside* that section is not kept
 (comments elsewhere in the file are). When `plugin push` combines your primary with another

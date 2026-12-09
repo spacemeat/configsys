@@ -272,6 +272,15 @@ def map_rows(m, indent):
     return _rows([(f'{key(k)}: {scalar(m[k])}', k[:1].lower()) for k in ks], WIDTH - indent, True)
 
 
+def packed_map(m, indent):
+    '''`{ … }` for a scalar map whose key sits at column `indent`, in `map_rows` (several sorted pairs
+    per row, one starting letter per row; `pins:`, `dispositions:`).'''
+    if not m:
+        return '{}'
+    pad = ' ' * (indent + 4)
+    return '\n'.join(['{'] + [pad + r for r in map_rows(m, indent + 4)] + [' ' * indent + '}'])
+
+
 def emit(v, indent, lead=None):
     '''Humon text for a value whose first line sits at `indent` (its key, when it has one, at
     `indent`; `lead` = the column the value itself starts at). A list of names takes the name-list

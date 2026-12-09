@@ -41,7 +41,7 @@ import sys
 from difflib import SequenceMatcher
 
 from .hutext import emit as _emit, key as _safe_key, scalar_end as _scalar_end, skip_blank
-from .hutext import name_list as _name_list, set_order as _set_order
+from .hutext import name_list as _name_list, packed_map as _packed_map, set_order as _set_order
 
 GONE = object()                                       # "this side has no such key"
 
@@ -441,6 +441,10 @@ def _relist(text, old, new):
     return text
 
 
+def _flat(m):
+    return all(not isinstance(v, (dict, list)) for v in m.values())
+
+
 def _relaid(text, start, vs, end, old, new):
     '''A name list's new text: in configsys's own layout (hutext.name_list) when it was written in
     it — a set stays sorted in its letter rows — else `_relist`'s in-place edit, which keeps a
@@ -479,6 +483,9 @@ def _rewrite(text, m, t_text, t, merged, depth):
             piece = t_text[tspan[0]:tspan[2]]
         elif _scalars(mv) and _scalars(nv) and text[vs:vs + 1] == '[':
             piece = text[start:vs] + _relaid(text, start, vs, end, mv, nv)
+        elif (isinstance(mv, dict) and isinstance(nv, dict) and nv and _flat(mv) and _flat(nv)
+              and text[vs:end] == _packed_map(mv, _indent_at(text, start))):
+            piece = text[start:vs] + _packed_map(nv, _indent_at(text, start))   # configsys's packed rows
         elif isinstance(mv, dict) and isinstance(nv, dict) and text[vs:vs + 1] == '{':
             sub_t = t_text[tspan[1]:tspan[2]] if (tspan and isinstance(tv, dict)
                                                  and t_text[tspan[1]:tspan[1] + 1] == '{') else None

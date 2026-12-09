@@ -166,9 +166,9 @@ An environment variable always wins over both (the per-run escape hatch), and is
 .PP
 Your \fB.hu\fR files are for reading, and you mostly read them in diffs, so configsys lays out every list it writes the same way. A list that fits on its line (100 columns) stays there. A longer one goes one row per line under its key:
 .IP \(bu 2
-a list whose order means nothing — a \fBpicks:\fR column, \fBdisabled-drivers\fR, \fBorphans-ignore\fR, \fBinstaller-shell-writes-allow\fR, the \fBuninstall:\fR queue — is written \fBsorted, one starting letter per row\fR (a letter with many names wraps onto more rows), so adding or removing a name changes only its own row; \fBdispositions:\fR is written the same way, several \fBname: state\fR pairs per row;
+a list whose order means nothing — a \fBpicks:\fR column, \fBdisabled-drivers\fR, \fBorphans-ignore\fR, \fBinstaller-shell-writes-allow\fR, the \fBuninstall:\fR queue — is written \fBsorted, one starting letter per row\fR (a letter with many names wraps onto more rows), so adding or removing a name changes only its own row; \fBpins:\fR and \fBdispositions:\fR are written the same way, several \fBname: value\fR pairs per row;
 .IP \(bu 2
-a list whose order is meaning — \fBdriver-preference\fR, \fBvcs-preference\fR, a theme gradient — keeps your order and only wraps.
+a list whose order is meaning — \fBdriver-preference\fR, \fBvcs-preference\fR, a theme gradient — keeps your order and only wraps. The \fBplugins:\fR list is one of these (its order is layer precedence: a later plugin wins a conflict), one entry per line.
 .PP
 configsys rewrites a section it edits as a whole, so a comment \fIinside\fR that section is not kept (comments elsewhere in the file are). When \fBplugin push\fR combines your primary with another machine's, a list in this layout keeps it; a list you laid out by hand keeps its lines and comments, with the other machine's names inserted beside their neighbours.
 .SH PICKS: WHAT A MACHINE INSTALLS

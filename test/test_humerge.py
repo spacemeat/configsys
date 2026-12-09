@@ -532,3 +532,15 @@ def test_a_set_configsys_laid_out_keeps_its_letter_rows_through_a_merge():
     assert sorted(_data(r.text)['picks']['desk']) == sorted(names + ['cz'])
     changed = [line for line in r.text.splitlines() if line not in mine.splitlines()]
     assert len(changed) == 1 and changed[0].strip().startswith('cab') and changed[0].rstrip().endswith('cz')
+
+
+def test_a_packed_map_keeps_its_letter_rows_through_a_merge():
+    from configsys import hutext
+    pins = {f'{c}{n}': 'native' for c in 'abcdefg' for n in ('ab', 'cd', 'ef')}
+    base = '{\n    pins: ' + hutext.packed_map(pins, 4) + '\n}\n'
+    theirs = base.replace(hutext.packed_map(pins, 4), hutext.packed_map({**pins, 'dz': 'tarball'}, 4))
+    mine = base.replace('{\n    pins', '{\n    machine: desk\n    pins')
+    r = humerge.merge(base, mine, theirs)
+    assert r.conflicts == [] and _data(r.text)['pins'] == {**pins, 'dz': 'tarball'}
+    changed = [line for line in r.text.splitlines() if line not in mine.splitlines()]
+    assert len(changed) == 1 and changed[0].strip().startswith('dab') and 'dz: tarball' in changed[0]

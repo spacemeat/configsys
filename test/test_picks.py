@@ -281,3 +281,13 @@ def test_dispositions_are_written_sorted_in_letter_rows(tmp_path):
     plugins.set_dispositions(str(f), {'zed': 'seen', 'bat': 'seen', 'btop': 'interesting'})
     assert 'bat: seen  btop: interesting\n' in f.read_text() and '    zed: seen\n' in f.read_text()
     assert plugins.read_dispositions(str(f)) == {'bat': 'seen', 'btop': 'interesting', 'zed': 'seen'}
+
+
+def test_pins_are_written_sorted_in_letter_rows(tmp_path):
+    f = tmp_path / 'u.hu'
+    f.write_text('{ }\n', encoding='utf-8')
+    pins = {'zoxide': 'cargo', 'kicad': 'kicad-3d', 'go': 'tarball', 'git': 'native'}
+    plugins.set_pins(str(f), pins)
+    text = f.read_text()
+    assert 'pins: {\n        git: native  go: tarball\n        kicad: kicad-3d\n        zoxide: cargo\n    }' in text
+    assert plugins.read_pins(str(f)) == pins
